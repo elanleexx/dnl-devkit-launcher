@@ -1,0 +1,50 @@
+# DNL Mod Fix (instalador para jugadores)
+
+`build\DNLModFixSetup.exe`: un solo programa que instala, actualiza, desactiva o quita el cargador de mods (`version.dll`) en **Dark and Light** (versión final de Steam, build 4388726). Lleva el cargador incrustado.
+
+**Idioma (español / inglés):**
+- `--lang es|en` o la variable `DNL_LANG`. El DevKit Launcher le pasa su idioma con `--lang`.
+- Sin eso, usa el idioma de Windows.
+- El botón de abajo a la derecha («English» / «Español») cambia el idioma de la ventana en el momento.
+- Al reiniciarse como administrador conserva el idioma.
+- `DNLModFixSetup.exe --snapshot <carpeta>` dibuja la ventana en los dos idiomas fuera de la vista (solo lee; no instala nada).
+
+## Qué hace
+
+- **Busca el juego:** lee la carpeta de Steam en el registro, luego todas las bibliotecas de `libraryfolders.vdf`, y busca `appmanifest_529180.acf`. Si no lo encuentra, deja elegir la carpeta a mano.
+- **Comprueba la versión:** exige el `DNL.exe` final (marca de tiempo `5DC9271D`). Con otra versión no instala nada.
+- **Respeta otros programas:** si ya hay un `version.dll` que no es suyo, no lo toca.
+  - Reconoce el suyo por la información de versión («DNL Mod Loader»).
+  - Las versiones de prueba anteriores a la 1.0 las reconoce por el texto de su registro.
+- **Necesita el juego cerrado** para instalar o quitar.
+- **Desactivar** crea `DNLModLoader.disable` junto a `DNL.exe`; **Activar** lo borra.
+- **Permisos:** arranca sin permisos de administrador. Si Windows no deja escribir en la carpeta del juego, ofrece reiniciarse como administrador.
+- **Requisitos:** usa .NET Framework 4, que ya viene con Windows 10 y 11.
+
+## Compilar
+
+1. `Tools\DNLModLoader\build.cmd` (el cargador, con su información de versión).
+2. `Tools\DNLModFixSetup\build.cmd` (este instalador; incrusta `..\DNLModLoader\build\version.dll`).
+
+## Probar sin ventana
+
+```
+DNLModFixSetup.exe --game "<carpeta DNL\Binaries\Win64>" --status|--install|--uninstall|--disable|--enable --out resultado.txt
+```
+
+Sin `--game`, usa el juego que encuentre en Steam.
+
+**Pruebas del 21-nov-2026**, con una carpeta falsa en el scratchpad que contenía una copia del `DNL.exe` final. Todas correctas:
+- instalar (fichero idéntico al cargador), desactivar, activar y quitar;
+- `version.dll` ajeno: ni lo instala ni lo quita, y el fichero queda intacto;
+- `DNL.exe` antiguo del DevKit (marca `5B3A8350`): no instala;
+- carpeta sin juego;
+- cargador 0.6.5 sin información de versión: lo detecta como versión anterior y lo actualiza.
+
+Contra el juego real solo se probó `--status`, que no escribe nada: detecta la versión de prueba instalada como «versión anterior».
+
+## Antes de publicarlo
+
+- **Aviso de Windows:** el programa no está firmado, así que Windows SmartScreen puede avisar al abrirlo.
+- **Qué publicar:** el `.exe` y unas instrucciones breves. Que lo publique el autor del proyecto en el sitio que elija.
+- **Aviso en la descripción:** es un arreglo de la comunidad, no oficial y sin relación con Snail Games.

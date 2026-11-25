@@ -1,0 +1,243 @@
+# DNL Mod Loader
+
+Cargador propio para el Dark and Light final (build 4388726). Su objetivo es reparar la integración de los mods: datos generales con cualquier ID, ramas y engramas en el árbol. El motivo está en `Docs\MOD_SYSTEM_ANALYSIS.md`.
+
+## Versión 1.0 (versión estable, instalada el 21-nov-2026; la 0.6.5 se guardó en `Staging\DNLModLoader_versions\version_0.6.5.dll`)
+
+Es la 0.6.5 sin los diagnósticos de investigación. La 0.6.5, con todos ellos, queda en `Staging\DNLModLoader_versions\loader_0.6.5.cpp`.
+
+**Qué hace (solo dentro de `DNL.exe` 5DC9271D, tras comprobar los bytes esperados):**
+1. Cambia en memoria los formatos `%lld` → `%d` de las carpetas de mods.
+2. Corrige en `LoadPackageAsync` el nombre del paquete de datos de los mods con ID alto añadidos por el cargador.
+3. En `LoadGameMods`:
+   - añade los mods con ID alto de `ActiveMods` que el juego descartó;
+   - carga una vez por sesión los `*GameDataPlus*` de todos los mods activos.
+4. En la construcción del árbol (`0x2C28C0`):
+   - añade las ramas de los mods como categorías de TechGame;
+   - quita las recompensas vacías y cambia los `IndexID` repetidos;
+   - tras cada construcción, enlaza las recompensas con sus engramas.
+
+**Respecto a la 0.6.5:**
+- Se quitan el cambio de `FindFiles`, el diagnóstico de la interfaz de mods, los ganchos de fin de carga, `MergeModData`, `Remap_NPC` y TechMod, y la búsqueda de la tabla de nombres.
+- El registro es breve.
+- **Cambio de partida en la misma sesión:**
+  - en las categorías de los mods, las recompensas se vuelven a enlazar tras cada construcción del árbol, porque los datos del juego pueden ser otros;
+  - si cambia el `PrimalGameDataPlus` activo, las categorías de los mods pasan al nuevo. No está probado: no hay mapas con su propio Plus.
+
+**Resultado (21-nov-2026, 20:55): funciona todo, según el usuario.**
+- Categorías de los mods visibles y `UnLockTechnicIndex 802` correcto.
+- Tras volver al menú y entrar otra vez sin cerrar el juego, también funciona `804`.
+- Registro: una sola carga de mods en la sesión. Al volver a entrar no se llamó a `LoadGameMods` ni se reconstruyó el árbol: los datos siguen en memoria.
+- Mod 3838632724 añadido, 2 categorías añadidas (total 9), 801/802 de Arcane → 1375801/1375802, 1 recompensa vacía quitada, 10 recompensas enlazadas, resultado 1.
+
+**Límites conocidos:**
+- Lee los mods de `[ServerSettings] ActiveMods` de `GameUserSettings.ini`, es decir, la partida local o un servidor propio.
+- Al unirse a un servidor con otra lista de mods, no la conoce.
+
+## Paso 1 (0.1): solo registro
+
+- **Cómo entra:** se instala como `version.dll` junto a `DNL.exe`. Sus 17 funciones se reenvían a `C:\Windows\System32\version.dll`, así que el juego sigue funcionando igual.
+- **Qué hace en `DNL.exe`:** escribe `DNL\Saved\DNLModLoader\loader.log` con la dirección del juego y dos comprobaciones de versión. No cambia nada del juego.
+- **En otros procesos:** solo reenvía las funciones de `version.dll`.
+- **Para desactivarlo sin borrarlo:** crear un fichero `DNLModLoader.disable` junto a `DNL.exe`.
+- **Para quitarlo:** borrar `version.dll` de `DNL\Binaries\Win64`.
+
+**Instalado** en el juego del usuario el 21-nov-2026, con su permiso: `DNL\Binaries\Win64\version.dll`, idéntico a `build\version.dll`. **Resultado (21-nov-2026, 16:52):** el registro confirma que el cargador entra en `DNL.exe` al arrancar, que es la versión analizada (marca de tiempo `5DC9271D`, comprobación de `LoadGameMods` correcta) y que convive con el `dxgi.dll` del usuario. El juego arrancó y el usuario entró en una partida local sin problemas.
+
+## Paso 2 (0.2): registro de la carga de mods (instalado el 21-nov-2026, resultado pendiente)
+
+
+**Resultado del 21-nov-2026, 17:09:** el juego arrancó y el usuario entró en el mundo, pero el gancho **no se instaló**. Al arrancar coincidía la comprobación de `0x4E55AA`, pero no las del prólogo de `0x4E4560` ni la de `0x690087`, aunque en el fichero esos bytes son los esperados. El cargador se detuvo por seguridad, como estaba previsto.
+
+**Causa encontrada (21-nov-2026):** las direcciones de la 0.2 y la 0.2.1 salieron por error del `DNL.exe` antiguo que trae el DevKit (`C:\DNL_DevKit_Build\Game\Binaries\Win64\DNL.exe`, 54 MB), no del juego final (59 MB). En el juego final, `LoadGameMods` empieza en `0x4E5010` y es virtual: su entrada está en `0x2EC4E70`.
+
+**Versión 0.2.2 (instalada el 21-nov-2026; la 0.2.1 se guardó en `Staging\DNLModLoader_versions\version_0.2.1.dll`):** cambia solo ese puntero de la tabla virtual, sin modificar el código del juego, tras comprobar el prólogo y que el puntero apunta a `LoadGameMods`. Anota los ID de la lista de mods y las listas de `PrimalGameData` (+0x28) y `PrimalGameDataOverride` (+0x30) antes y después de cada carga.
+
+**Resultado de la 0.2.2 (21-nov-2026, 17:17), primera lectura real:**
+- **Tus mods activos** eran `3838632724` (`MyMod`) y `1403344375` (Arcane Magic).
+- **`LoadGameMods` se llamó una vez y recibió solo Arcane Magic.** El mod con ID alto se queda fuera **antes** de llegar a la carga.
+- **La fusión de Arcane Magic sí funciona:** al terminar existe `PrimalGameDataOverride` (+0x30), que antes estaba vacío, con dos listas nuevas:
+  - `0xF00`: 14 elementos, los 14 engramas de `AdditionalEngramBlueprintClasses`;
+  - `0x3BA8`: 1 elemento, el banco de Arcane Magic en `AdditionalStructuresToPlace`.
+- **Conclusión:** los mods con ID bajo cargan y fusionan sus datos. Sus engramas no se ven porque el árbol tecnológico solo usa `PrimalGameDataPlus` del mapa. Los mods con ID alto ni siquiera llegan a `LoadGameMods`.
+
+## Paso 3 (0.3): mods con ID alto (instalado el 21-nov-2026; la 0.2.2 se guardó en `Staging\DNLModLoader_versions\version_0.2.2.dll`)
+
+- **Qué hace:** en cada llamada a `LoadGameMods` lee `ActiveMods` de `GameUserSettings.ini`. Para cada ID entre 2^31 y 2^32 que no esté en la lista del juego y tenga `Content\Mods\<ID con signo>\modmeta.info`, lo añade.
+- **Cómo lo añade:** pasa a la función original una lista propia con la del juego copiada y los mods añadidos. Cada elemento nuevo ocupa 0x30 bytes y lleva solo el ID, extendido con signo, de modo que `%lld` da la carpeta negativa. La lista del juego no se toca.
+- **Enlace retirado:** el enlace `Mods\3838632724` de las pruebas anteriores ya no está, para que la prueba dependa solo del cargador.
+
+**Resultado de la 0.3 (21-nov-2026, 17:25):** el mod `3838632724` se añadió a la lista (ID `-456334572`), pero `LoadGameMods` devolvió 0 y no fusionó nada suyo. Arcane Magic sí se fusionó. Motivo, según el código del juego:
+- Para cada mod, la función pregunta su estado a la interfaz en línea (`vfunc +0x50`).
+- Si Steam lo conoce, busca en la lista de mods instalados el nombre de sus datos generales (clave `PrimalGameData` de modmeta).
+- Si no lo conoce (estado 0), solo busca un fichero `*PrimalGameData*` en la carpeta. El fichero de `MyMod` se llama `MyMod_GameData_BP`, así que no lo encuentra.
+
+## Paso 3b (0.4): ID real y formato de carpeta (instalado el 21-nov-2026; la 0.3 se guardó en `Staging\DNLModLoader_versions\version_0.3.dll`)
+
+- **ID:** los mods añadidos llevan su ID real, para que Steam los reconozca.
+- **Carpeta:** se cambian en memoria los cuatro textos `%s/Mods/%lld` y `/Game/Mods/%lld` (RVA `0x28C53E8`, `0x28C5418`, `0x28C5438` y `0x28C5320`, que solo usa `LoadGameMods`) por `%d`. Para ID bajos el resultado es idéntico; para los altos da la carpeta negativa real.
+- **Seguridad:** solo se cambian si los cuatro textos coinciden exactamente.
+- **Registro compartido:** se puede leer con el juego abierto.
+
+**Resultado de la 0.4 (21-nov-2026, 17:31):** los formatos se cambiaron y el mod se pasó con su ID real (`3838632724`), pero `LoadGameMods` volvió a devolver 0 sin fusionar nada suyo.
+
+**Resultado de la 0.4.1 (21-nov-2026, 17:35):** se repite el resultado 0. El diagnóstico falló, aunque se capturó el error sin afectar al juego: le pasaba a `IOnlineSubsystem::Get` la dirección del FName, y el juego lo pasa por valor. **La 0.4.2 (instalada el 21-nov-2026; la 0.4.1 se guardó en `Staging\DNLModLoader_versions\version_0.4.1.dll`)** lo corrige y anota cada paso.
+
+**Resultado de la 0.4.2 (21-nov-2026, 17:38):**
+- **Respuestas de Steam:** la interfaz de mods da estado 1 tanto a `1403344375` como a `3838632724`. Los mods instalados que lista son `3838632724`, `3547820605`, `1403344375` y `1923719158`. Es decir, Steam reconoce el mod.
+- **Punto del fallo:** es posterior. Según el código, `LoadGameMods` busca los datos con `IFileManager` → `vfunc +0x60` (`FindFiles`) en `%s/Mods/%d/*<nombre>*`, y si no encuentra ningún fichero rechaza el mod.
+
+**Versión 0.4.3 (instalada el 21-nov-2026; la 0.4.2 se guardó en `Staging\DNLModLoader_versions\version_0.4.2.dll`):** durante cada `LoadGameMods` cambia el puntero de `FindFiles` en la tabla virtual del gestor de ficheros por uno que anota el patrón y los resultados, y lo restaura al terminar.
+
+**Resultado de la 0.4.3 (21-nov-2026, 17:42):** `FindFiles` sí encuentra `Mods/-456334572/*MyMod_GameData_BP*` → `MyMod_GameData_BP.uasset`, pero la función termina 5 ms después con resultado 0. Arcane tarda unos 200 ms en la misma fase. El rechazo ocurre al cargar el paquete o al buscar el objeto dentro de él.
+
+**Versión 0.4.4 (instalada el 21-nov-2026; la 0.4.3 se guardó en `Staging\DNLModLoader_versions\version_0.4.3.dll`):** añade dos ganchos de diagnóstico que solo anotan durante `LoadGameMods`:
+- el aviso de fin de carga del paquete (RVA `0x4E4E70`, 8 bytes de código y 8 de relleno, sin trampolín): nombre del paquete y si llegó cargado o vacío;
+- `MergeModData` (RVA `0x2C5C80`, dos argumentos, trampolín con 16 bytes movidos): cada fusión y su resultado.
+
+**Resultado de la 0.4.4 (21-nov-2026, 17:48):**
+- Arcane: paquete `"/Game/Mods/1692394288/AncientMagic_GameData_BP"` → cargado.
+- `MyMod`: `"/Game/Mods/-2123381616/MyMod_GameData_BP"` → VACÍO.
+- El número de la carpeta no tiene sentido. El código forma el nombre con `Printf("/Game/Mods/%lld", <texto de la carpeta de contenido>, ID)`, así que `%lld` recibe el puntero del texto, no el ID. Es un fallo del juego original.
+- Arcane carga a pesar de eso porque el juego registró sus paquetes al arrancar y los encuentra por el nombre corto. El mod añadido por el cargador no está registrado.
+
+**Versión 0.5 (instalada el 21-nov-2026; la 0.4.4 se guardó en `Staging\DNLModLoader_versions\version_0.4.4.dll`):** durante `LoadGameMods`, un puente en `LoadPackageAsync` (RVA `0xE3F720`, 15 bytes movidos al trampolín) sustituye el nombre de los paquetes de los mods añadidos por `/Game/Mods/<ID con signo>/<datos>`, solo si existe `Content\Mods\<ID con signo>\<datos>.uasset`. Los demás mods no cambian. También anota cada nombre que pide el juego.
+
+**Resultado de la 0.5 (21-nov-2026, 17:53): los datos generales del mod con ID alto se cargan y se fusionan.**
+- El paquete se pidió como `/Game/Mods/-1264925792/MyMod_GameData_BP` y se cargó como `/Game/Mods/-456334572/MyMod_GameData_BP`.
+- `MergeModData` → 1 y `LoadGameMods` → 1, la primera vez que devuelve 1.
+- En `PrimalGameDataOverride` aparece `Remap_NPC` (+0x3B08) con 1 elemento. Arcane Magic sigue igual.
+- **SpawnDino no sirve como prueba:** en el juego final (`0x4D7680` → `0x599410`) crea la clase tal cual, sin `Remap_NPC`. Con SpawnDino salió el sapo normal.
+- **Dónde se aplica `Remap_NPC`:** al generar criaturas salvajes en las zonas del mapa (`0x1C0D98`, `NPCSpawnEntriesContainer`). Usa `PrimalGlobals` +0x30 si existe, si no +0x28. También en `0x5982C0`.
+
+**Prueba con criaturas salvajes (21-nov-2026, 18:01):** el usuario usó `cheat DestroyWildDinos` y los sapos que reaparecieron eran normales, aunque la fusión volvió a dar 1. Las zonas del pantano (`NpcSpawn\MonsterSpawnEntries_swamp*`) usan exactamente `GiantBufo_Character_BP_C`. El buscador (`0x2C5310`) recorre pares `{De, A}` de 16 bytes y compara punteros de clase.
+
+**Versión 0.5.1 (instalada el 21-nov-2026; la 0.5 se guardó en `Staging\DNLModLoader_versions\version_0.5.dll`):** engancha el buscador de `Remap_NPC` (`0x2C5310`, 15 bytes movidos). Cuando se consulta la lista de los datos fusionados, anota la clase consultada, el resultado y los pares de la lista, con el índice de nombre de cada clase. Límite de 400 líneas.
+
+**Resultado de la 0.5.1 (21-nov-2026, 18:11):** la lista fusionada tiene un par: clase `0x…745000` (nombre nº 99314) → `0x…74AE00` (nº 99311). Nunca hubo sustitución. Las 400 líneas se agotaron en los 3 ms siguientes a la carga, con unas 25 clases distintas, antes de la prueba del usuario.
+
+**PASO 3 SUPERADO (21-nov-2026, 18:13, con la 0.5.1 instalada):** tras `cheat DestroyWildDinos` (GMCmd 18:11:51, sin SpawnDino en esa partida), un sapo salvaje del pantano apareció como el sapo de prueba. Captura del usuario con el mensaje amarillo `[Sapo A - paquete aparte] … BP_AnimTest_GiantBufo_C_0`. La sustitución `Remap_NPC` de un mod con ID alto funciona en criaturas salvajes nuevas. En la prueba anterior (18:01), los sapos vistos serían probablemente anteriores al truco o aún no se habían regenerado.
+
+**Versión 0.5.2 (compilada, sin instalar; ya no hace falta para el paso 3):**
+- busca la tabla de nombres del motor en las secciones con escritura, comprobando que las dos primeras entradas sean `None` y `ByteProperty`;
+- anota la lista de `Remap_NPC` con nombres (`Paquete.Clase`) al terminar `LoadGameMods`;
+- anota cada clase consultada solo la primera vez, y siempre cada sustitución (máximo 600 líneas).
+
+## Paso 4 (0.6): ramas de los mods en el árbol tecnológico (instalada el 21-nov-2026; la 0.5.1 se guardó en `Staging\DNLModLoader_versions\version_0.5.1.dll`)
+
+**Cómo funciona el árbol en el juego final:**
+- `PrimalGameDataPlus` activo: `PrimalGlobals` +0x70, o +0x68 si +0x70 está vacío.
+- Dentro: `TechTreeManager` (+0x48, `TechnicManager`, 0x68 bytes). Contiene `GameTechTreeArray` y `ModTechTreeArray` (+0x48 dentro, `TechnicConfig`, 0x20 bytes) con su lista `TechTreeArray` (+0x10). Es decir, ramas oficiales en Plus +0x80 y ramas de mods en Plus +0xA0.
+- Cada rama es un `TechnologyTreeAssemble` de 0x120 bytes, con `TechTreeArr` en +0x110.
+- Desplazamientos sacados del código de reflexión: `Offset_Internal` de `UProperty` en +0x4C y la estructura en +0x90.
+- **Construcción:** el árbol se construye una vez en `0x2C28C0` (rcx = `PrimalGameData`, marca en +0x3C68). La llama `LoadGameMods` al final, en `0x4E62A5`, con los datos fusionados. Recorre las ramas oficiales y las de mods y registra los engramas de cada entrada.
+- **Por qué no salen las ramas de los mods:** cada mod guarda sus ramas en el `ModTechTreeArray` de su propio `*GameDataPlus*`, que el juego nunca carga (`modmeta.info` solo nombra el `PrimalGameData`).
+
+**Qué hace la 0.6:**
+1. Antes de `LoadGameMods`, busca `*GameDataPlus*.uasset` en la carpeta de cada mod de `ActiveMods`.
+2. Carga su objeto por defecto con `StaticLoadObject` (`0xE9EC70`): `/Game/Mods/<carpeta>/<ruta>.Default__<nombre>_C`.
+3. Engancha `0x2C28C0` (16 bytes movidos). Justo antes de construir el árbol, mueve las ramas de cada mod a `ModTechTreeArray` del Plus activo.
+4. Para mover: amplía la lista con `FScriptArray::ResizeTo` (`0x113FD0`), copia los elementos y deja la lista del mod con 0 elementos, para que no se destruyan dos veces.
+
+**Ramas esperadas:**
+- Arcane Magic: banco arcano, StarBurst, SolarFlare, armadura Helios, cristal de Celene, SuperNova y EponasCleanse.
+- MyMod: BlinkDagger, TestMagic y la silla del elefante.
+
+**Resultado de la 0.6 (21-nov-2026, 18:31):**
+- Los dos `GameDataPlus` se cargaron (`MyMod`: 1 rama; Arcane: 1 rama).
+- Hubo dos construcciones del árbol:
+  - la primera con los datos base, antes de `LoadGameMods`;
+  - la segunda dentro de `LoadGameMods`. Justo antes se movieron 2 ramas (rama 0 de `MyMod` con 3 grupos, rama 1 de Arcane con 1) al Plus +0x68, porque +0x70 estaba vacío.
+- `LoadGameMods` → 1. Aun así, la pestaña **TechMod** sale vacía.
+
+**Cómo rellena el juego la pestaña TechMod:** la función `0x71A910` (llamada desde `0x724F5E`):
+- lee el Plus activo y, si hay ramas de mods, copia con `0x71B6C0` los grupos de la **primera** rama (`TechTreeArr`) a la lista del panel (+0xB8);
+- guarda +0x94 y +0x98 de `ModTechTreeArray`; +0x98 es `TechUICurrentPaneIsGameOrMod` y decide qué panel se ve.
+
+Si el panel se prepara antes de que el cargador añada las ramas, copia una lista vacía.
+
+**Versión 0.6.1 (instalada el 21-nov-2026; la 0.6 se guardó en `Staging\DNLModLoader_versions\version_0.6.dll`):**
+- engancha `0x71A910` (14 bytes movidos);
+- si las ramas aún no se han añadido, las carga y las añade antes;
+- anota cuándo se prepara el panel, cuántas ramas y grupos ve, y los valores +0x94/+0x98.
+
+**Resultado de la 0.6.1 (21-nov-2026, 18:41):**
+- Las ramas se añadieron igual que con la 0.6.
+- `0x71A910` **no se llamó nunca**: su llamador es `0x723910`, una función virtual. El botón TechMod no hace nada y la pestaña no llega a prepararse en el juego final.
+
+**Versión 0.6.2 (instalada el 21-nov-2026; la 0.6.1 se guardó en `Staging\DNLModLoader_versions\version_0.6.1.dll`):**
+- Las ramas de los mods se añaden como **categorías nuevas de TechGame** (`GameTechTreeArray.TechTreeArray`, Plus +0x80). Esa pestaña sí se muestra, con las 7 categorías oficiales.
+- Se añaden ya en la **primera** construcción del árbol, la de los datos base antes de `LoadGameMods`. Ampliar la lista cambia su dirección, y así no queda ningún puntero guardado a la lista antigua.
+
+**Resultado de la 0.6.2 (21-nov-2026, 18:47): el juego se cierra al entrar en el mundo.**
+- Las ramas se cargaron y se añadieron como categorías 7 y 8 de TechGame, en la primera construcción del árbol.
+- Justo después hubo un error fatal en el cargador asíncrono: pila `0xE3F444` ← `0xE3D814` ← `0xE3FF7F` ← `0xE3FD71`, llamado desde `0x2CC212` ← `0x17E83B9`.
+- Causa probable: cargar paquetes con `StaticLoadObject` en la primera construcción, que ocurre durante la carga asíncrona del mapa.
+
+**Versión 0.6.3 (instalada el 21-nov-2026; la 0.6.2 se guardó en `Staging\DNLModLoader_versions\version_0.6.2.dll`):**
+- vuelve a cargar los `GameDataPlus` solo en `HookLoadMods`, como la 0.6 y la 0.6.1, que no se cerraron;
+- añade las ramas como categorías de TechGame en la segunda construcción, dentro de `LoadGameMods`;
+- amplía la lista con un bloque nuevo (`GMalloc->Realloc(nullptr, …)`) sin liberar el antiguo, por si la primera construcción guardó punteros a las categorías oficiales;
+- la pestaña TechMod ya no carga nada.
+
+**PASO 4 SUPERADO EN PARTE (21-nov-2026, 18:51, 0.6.3):**
+- El juego entra sin cerrarse y la pestaña TechGame muestra dos categorías nuevas en la columna izquierda (8.ª y 9.ª).
+- La de `MyMod` tiene sus 3 grupos: ModWeapon («Test Weapon»), ModMagic y ModSaddle. Captura del usuario.
+- **Pendiente de comprobar:**
+  - la casilla de recompensa del rango 1 sale vacía y el progreso marca 0,0 % con «?»;
+  - falta ver si se puede desbloquear y fabricar;
+  - falta revisar la categoría de Arcane;
+  - falta ver qué pasa al cargar otra partida sin cerrar el juego: las ramas se mueven una sola vez por proceso.
+
+**Resultado de `cheat UnLockTechnicIndex 800/803` con la 0.6.3 (21-nov-2026, 18:57): el juego se cierra.**
+- Pila: `0x11405A` (copia de FString) ← `0x5AAAE9`, en el manejador `0x5AAA30`.
+- Ese manejador busca el rango por `IndexID` (`0x638CB0`) y, para cada recompensa, lee `BluePrintInfoClasses[i] +8` → +0x60.
+- Según la reflexión, la recompensa (0x20 bytes) es `EngramBlueprintClasse` (+0), `EngramTechEntrie` (+8, objeto `PrimalEngramEntry`) y `NeedOwerIndex` (+0x10).
+- La construcción del árbol crea un engrama por recompensa en el `PrimalGameData` activo (+0x1068, con el `IndexID` en +0xAC), pero en las ramas añadidas `EngramTechEntrie` queda vacío. De ahí el cierre y, probablemente, los iconos de recompensa vacíos.
+
+**Versión 0.6.4 (instalada el 21-nov-2026; la 0.6.3 se guardó en `Staging\DNLModLoader_versions\version_0.6.3.dll`):**
+- después de la construcción en la que se añadieron las ramas, recorre todas las categorías;
+- enlaza cada `EngramTechEntrie` vacío con el engrama creado que tenga el mismo `IndexID` y la misma clase (o solo el mismo `IndexID`, por si hay `Remap_Engrams`);
+- anota cuántos ya estaban enlazados, cuántos enlaza y cuáles faltan.
+
+**Resultado de la 0.6.4 (21-nov-2026, 20:33–20:35):**
+- 672 recompensas oficiales ya estaban enlazadas; el cargador enlazó las 10 de los mods y no faltó ninguna.
+- `cheat UnLockTechnicIndex 800` **funciona** (ModWeapon de `MyMod`) y el juego no se cierra.
+- `803` no hace nada. Ese rango de Arcane pide nivel 35 y el jugador tiene 13; probablemente el truco respeta el nivel.
+- **Problemas vistos en los datos:**
+  - El rango 803 de Arcane tiene una tercera recompensa vacía (`None`). El manejador del desbloqueo (`0x5AAA30`) lee +8 → +0x60 de cada recompensa, así que al desbloquearlo el juego probablemente se cerraría.
+  - **Choque de `IndexID`:** `MyMod` usa 800–802 y Arcane 801–805. La búsqueda por `IndexID` (`0x638CB0`) devuelve el primero, así que 801 y 802 desbloquearían los rangos de `MyMod` y no los de Arcane.
+
+**Estructura de un rango (`TechnicTreeInfo`, 0x88 bytes, según la reflexión):** `SkillRequirementRank` +0x20, `BluePrintInfoClasses` +0x28, `IndexID` +0x38, `DLCID` +0x3C, `TechnicPoint` +0x44, `SourceDescriptionInfo` +0x48, `SourceDescriptionInfoNew` +0x58, `NeedOwerTech` +0x68 y `TechnicTreeStatAddValue` +0x78. La construcción copia en el engrama creado (+0xAC) el campo +0x10 del rango, no el `IndexID`; la 0.6.4 empareja por ese campo y por la clase.
+
+**Versión 0.6.5 (instalada el 21-nov-2026; la 0.6.4 se guardó en `Staging\DNLModLoader_versions\version_0.6.4.dll`):** antes de añadir las ramas de cada mod:
+- quita las recompensas con clase vacía;
+- si un `IndexID` ya está ocupado, por el juego o por otro mod anterior, le da `1000000 + (ID del mod mod 1000) × 1000 + (IndexID mod 1000)`, subiendo hasta encontrar uno libre, y actualiza `NeedOwerTech` del mismo mod;
+- con los mods actuales: Arcane 801 → 1375801 y 802 → 1375802; 803–805 no cambian.
+
+**PASO 4 SUPERADO (21-nov-2026, 20:45, 0.6.5):**
+- **Registro:** 376 `IndexID` del juego; Arcane 801 → 1375801 y 802 → 1375802; quitada 1 recompensa vacía; 10 de 10 recompensas enlazadas; `LoadGameMods` → 1.
+- **En el juego**, según el usuario:
+  - con `cheat AddExperience 500000 0 1`, más `cheat UnLockTechnicIndex 1375801` y `803`, los desbloqueos de Arcane funcionan y el juego no se cierra;
+  - antes ya funcionaba `800` de `MyMod`.
+
+**Pendiente para una versión estable:**
+- quitar los diagnósticos pesados (cambio de `FindFiles`, registro de `Remap_NPC`, gancho de TechMod, fin de carga y `MergeModData`);
+- comprobar qué pasa al cargar otra partida sin cerrar el juego: las ramas se mueven una sola vez por proceso;
+- revisar si las casillas de recompensa ya muestran icono;
+- limpiar el contenido de prueba.
+
+**Versión 0.4.1 (instalada el 21-nov-2026; la 0.4 se guardó en `Staging\DNLModLoader_versions\version_0.4.dll`):** después de cada carga hace las mismas preguntas que `LoadGameMods` y anota las respuestas. Obtiene la interfaz de mods con `IOnlineSubsystem::Get` (RVA `0x110640`) y su función `+0x48`. Después anota el estado de cada mod (`+0x50`) y los ID de la lista de mods instalados (`+0x28`, elementos de `0xE0` bytes).
+
+**Versión 0.2.1 (instalada el 21-nov-2026; la 0.2 se guardó en `Staging\DNLModLoader_versions\version_0.2.dll`):** anota los bytes reales que encuentra en memoria y repite las comprobaciones cada 500 ms durante 2 minutos, por si el código cambia después de cargarse. Solo instala el gancho si todas coinciden.
+
+- **Comprobación previa:** exige la marca de tiempo `5DC9271D` y tres secuencias de bytes conocidas. Si algo no coincide, no instala nada.
+- **Gancho:** sustituye los 20 primeros bytes de la función `0x4E4560` (la que busca los datos en `%s/Mods/%lld`) por un salto a su propio código. Las instrucciones originales se ejecutan después sin cambios, así que el resultado de la función no varía.
+- **Qué anota en cada llamada:**
+  - los cuatro parámetros y, si alguno es una lista de mods, sus ID;
+  - las listas de los datos del juego (`GEngine` → `PrimalGlobals` +0x1D0 → datos +0x30 o +0x28) antes y después, para ver si se fusiona algo.
+
+## Compilar y probar
+
+- **Compilar:** `build.cmd` (VS2022, x64, runtime estático). Genera `src\version_exports.h` con `gen_exports.py` y produce `build\version.dll`.
+- **Probar fuera del juego:** `python -I test_forwarding.py` comprueba que las funciones reenviadas responden.

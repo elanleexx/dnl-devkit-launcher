@@ -1,0 +1,3 @@
+tex	{WORK}\Staging\ShardPipeline\tex_extra\Mods\DarkAndLight\object\structure\PBR_Graveyard_and_Landscape\Textures\T_Gargoyle_BC_Layers.png	/Game/Mods/DarkAndLight/object/structure/PBR_Graveyard_and_Landscape/Textures/T_Gargoyle_BC_Layers	T_Gargoyle_BC_Layers
+texprops	-	/Game/Mods/DarkAndLight/object/structure/PBR_Graveyard_and_Landscape/Textures/T_Gargoyle_BC_Layers	T_Gargoyle_BC_Layers	CompressionNoAlpha=0;CompressionSettings=TC_Default;LODBias=i3;LODGroup=TEXTUREGROUP_World;SRGB=1
+launder	-	/Game/TheShard/Maps/Ruins	Ruins

@@ -1,0 +1,1080 @@
+# NEWCLASS	clase	padre	tamano ; PROP	clase	nombre	tipo	offset_final	ref	inner_tipo	inner_ref
+ENUM	EAttributeWaveType	1	EAttributeWaveType::Water,EAttributeWaveType::Fire,EAttributeWaveType::Wind,EAttributeWaveType::Light,EAttributeWaveType::Dark,EAttributeWaveType::Earth,EAttributeWaveType::Max,EAttributeWaveType::EAttributeWaveType_MAX
+ENUM	ECollisionChannel	1	ECC_WorldStatic,ECC_WorldDynamic,ECC_Visibility,ECC_PhysicsBody,ECC_Destructible,ECC_GameTraceChannel1,ECC_GameTraceChannel2,ECC_GameTraceChannel3,ECC_GameTraceChannel4,ECC_GameTraceChannel5,ECC_GameTraceChannel6,ECC_GameTraceChannel7,ECC_GameTraceChannel8,ECC_GameTraceChannel9,ECC_GameTraceChannel10,ECC_GameTraceChannel11,ECC_GameTraceChannel12,ECC_GameTraceChannel13,ECC_GameTraceChannel14,ECC_GameTraceChannel15,ECC_GameTraceChannel16,ECC_GameTraceChannel17,ECC_GameTraceChannel18,ECC_GameTraceChannel19,ECC_GameTraceChannel20,ECC_GameTraceChannel21,ECC_GameTraceChannel22,ECC_GameTraceChannel23,ECC_GameTraceChannel24,ECC_GameTraceChannel25,ECC_GameTraceChannel26,ECC_GameTraceChannel27,ECC_OverlapAll_Deprecated,ECC_OverlapAllDynamic_Deprecated,ECC_OverlapAllStatic_Deprecated,ECC_MAX
+ENUM	EMovementMode	1	MOVE_None,MOVE_Walking,MOVE_Falling,MOVE_Swimming,MOVE_Flying,MOVE_Custom,MOVE_MAX
+ENUM	ENetRole	1	ROLE_None,ROLE_SimulatedProxy,ROLE_AutonomousProxy,ROLE_Authority,ROLE_MAX
+ENUM	EPrimalEquipmentType	1	EPrimalEquipmentType::Hat,EPrimalEquipmentType::Shirt,EPrimalEquipmentType::Pants,EPrimalEquipmentType::Boots,EPrimalEquipmentType::Gloves,EPrimalEquipmentType::DinoSaddle,EPrimalEquipmentType::Trophy,EPrimalEquipmentType::Costume,EPrimalEquipmentType::Shield,EPrimalEquipmentType::Beard,EPrimalEquipmentType::NormalAmmo,EPrimalEquipmentType::MagicAmmo,EPrimalEquipmentType::WeakSpot,EPrimalEquipmentType::Incarnation,EPrimalEquipmentType::MAX,EPrimalEquipmentType::EPrimalEquipmentType_MAX
+ENUM	ESlateBrushDrawType	1	ESlateBrushDrawType::NoDrawType,ESlateBrushDrawType::Box,ESlateBrushDrawType::Border,ESlateBrushDrawType::Image,ESlateBrushDrawType::ESlateBrushDrawType_MAX
+ENUM	ESlateBrushImageType	1	ESlateBrushImageType::NoImage,ESlateBrushImageType::FullColor,ESlateBrushImageType::Linear,ESlateBrushImageType::ESlateBrushImageType_MAX
+ENUM	ESlateBrushMirrorType	1	ESlateBrushMirrorType::NoMirror,ESlateBrushMirrorType::Horizontal,ESlateBrushMirrorType::Vertical,ESlateBrushMirrorType::Both,ESlateBrushMirrorType::ESlateBrushMirrorType_MAX
+ENUM	ESlateBrushTileType	1	ESlateBrushTileType::NoTile,ESlateBrushTileType::Horizontal,ESlateBrushTileType::Vertical,ESlateBrushTileType::Both,ESlateBrushTileType::ESlateBrushTileType_MAX
+ENUM	ESlateColorStylingMode	1	ESlateColorStylingMode::UseColor_Specified,ESlateColorStylingMode::UseColor_Specified_Link,ESlateColorStylingMode::UseColor_Foreground,ESlateColorStylingMode::UseColor_Foreground_Subdued,ESlateColorStylingMode::UseColor_MAX
+ENUM	SpecialSkill	1	SpecialSkill::Skill_FireProject,SpecialSkill::Skill_SpawnActor,SpecialSkill::Skill_AreaofEffect,SpecialSkill::Skill_MAX
+STRUCT	AnimDoubleHit	-	0x18	8
+SPROP	AnimDoubleHit	IntervalTime	FloatProperty	-	-	-
+SPROP	AnimDoubleHit	AttackAnim	ArrayProperty	-	ObjectProperty	AnimMontage
+STRUCT	AttributeWaveInfo	-	0x28	8
+SPROP	AttributeWaveInfo	AttributeWaveDescriptiveName	StrProperty	-	-	-
+SPROP	AttributeWaveInfo	SpawnSuccessProbability	FloatProperty	-	-	-
+SPROP	AttributeWaveInfo	MaxSpawnQuantity	IntProperty	-	-	-
+SPROP	AttributeWaveInfo	MinSpawnQuantity	IntProperty	-	-	-
+SPROP	AttributeWaveInfo	AttributeWaveSpawnRange	FloatProperty	-	-	-
+SPROP	AttributeWaveInfo	AttributeWaveRewardValue	FloatProperty	-	-	-
+SPROP	AttributeWaveInfo	AttributeWaveType	ByteProperty	EAttributeWaveType	-	-
+STRUCT	DropItemPlayerSavedItems	-	0x38	8
+SPROP	DropItemPlayerSavedItems	InventoryDiedRemainItems	ArrayProperty	-	ObjectProperty	PrimalItem
+SPROP	DropItemPlayerSavedItems	InventoryBindItems	ArrayProperty	-	ObjectProperty	PrimalItem
+SPROP	DropItemPlayerSavedItems	DeathReason	Int8Property	-	-	-
+SPROP	DropItemPlayerSavedItems	PlayerUniqueID	StrProperty	-	-	-
+STRUCT	LinearColor	-	-	-
+STRUCT	MapInfo	-	0x28	8
+SPROP	MapInfo	YScale	FloatProperty	-	-	-
+SPROP	MapInfo	XScale	FloatProperty	-	-	-
+SPROP	MapInfo	YOrigin	FloatProperty	-	-	-
+SPROP	MapInfo	XOrigin	FloatProperty	-	-	-
+SPROP	MapInfo	MapImage	ObjectProperty	Texture2D	-	-
+SPROP	MapInfo	MapName	StrProperty	-	-	-
+STRUCT	MapPlayerSpawnRegions	-	0x20	8
+SPROP	MapPlayerSpawnRegions	SpawnRegions	ArrayProperty	-	StructProperty	SpawnPointsDef
+SPROP	MapPlayerSpawnRegions	MapName	StrProperty	-	-	-
+STRUCT	MapsItem	-	0x20	8
+SPROP	MapsItem	LevelNames	StrProperty	-	-	-
+SPROP	MapsItem	ShowMapNames	StrProperty	-	-	-
+STRUCT	MountAnimEntry	-	0x10	8
+SPROP	MountAnimEntry	MountAnim	ObjectProperty	AnimMontage	-	-
+SPROP	MountAnimEntry	EntryWeight	FloatProperty	-	-	-
+STRUCT	Rotator	-	-	-
+SPROP	Rotator	Roll	FloatProperty	-	-	-
+SPROP	Rotator	Yaw	FloatProperty	-	-	-
+SPROP	Rotator	Pitch	FloatProperty	-	-	-
+STRUCT	SpecialSkillSetting	-	0x30	8
+SPROP	SpecialSkillSetting	Describe_Str	StrProperty	-	-	-
+SPROP	SpecialSkillSetting	SkillIcon	ObjectProperty	Object	-	-
+SPROP	SpecialSkillSetting	SkillCoolTime	FloatProperty	-	-	-
+SPROP	SpecialSkillSetting	bStayHoldWhenPlayAnim	BoolProperty	-	-	-
+SPROP	SpecialSkillSetting	DrainStatusType	ByteProperty	EPrimalCharacterStatusValue	-	-
+SPROP	SpecialSkillSetting	DrainSkillNum	FloatProperty	-	-	-
+SPROP	SpecialSkillSetting	SpecialSkillAnim	ObjectProperty	AnimMontage	-	-
+STRUCT	StartQuestUnlockTxt	-	0x20	8
+SPROP	StartQuestUnlockTxt	PrerequisiteTxtPostfix	StrProperty	-	-	-
+SPROP	StartQuestUnlockTxt	PrerequisiteTxtPrefix	StrProperty	-	-	-
+STRUCT	StructureDoorInfo	-	0x10	8
+SPROP	StructureDoorInfo	DoorClass	ClassProperty	Class	-	-
+SPROP	StructureDoorInfo	DoorAttachSocketName	NameProperty	-	-	-
+STRUCT	TamingMonsterRewardInfo	-	0xc	4
+SPROP	TamingMonsterRewardInfo	MonsterStatusMultiplier	FloatProperty	-	-	-
+SPROP	TamingMonsterRewardInfo	MaxAccumulateAttributeWaveRewardValue	FloatProperty	-	-	-
+SPROP	TamingMonsterRewardInfo	MonsterStatusType	ByteProperty	EPrimalCharacterStatusValue	-	-
+SPROP	TamingMonsterRewardInfo	AttributeWaveTypeValue	ByteProperty	EAttributeWaveType	-	-
+STRUCT	Vector	-	-	-
+STRUCT	Vector2D	-	-	-
+STRUCT	Vector_NetQuantizeNormal	-	0xc	4
+STRUCT	VisibilityData	-	0x8	4
+SPROP	VisibilityData	GoalVisibility	FloatProperty	-	-	-
+SPROP	VisibilityData	PrevVisibility	FloatProperty	-	-	-
+STRUCT	WeakPointInfo	-	0xc	4
+SPROP	WeakPointInfo	RequiredHitWeakPointValue	FloatProperty	-	-	-
+SPROP	WeakPointInfo	BoneName	NameProperty	-	-	-
+STRUCT	StringAssetReference	-	-	-
+SPROP	StringAssetReference	AssetLongPathname	StrProperty	-	-	-
+STRUCT	CustomItemDoubles	-	0x10	8
+SPROP	CustomItemDoubles	Doubles	ArrayProperty	-	DoubleProperty	-
+STRUCT	Vector_NetQuantize	-	0xc	4
+STRUCT	IncarnatePlayerEquipTypeRequest	-	0x18	8
+SPROP	IncarnatePlayerEquipTypeRequest	Equipment_ArmorRef	ArrayProperty	-	StructProperty	StringAssetReference
+SPROP	IncarnatePlayerEquipTypeRequest	CheckEquipmentType	ByteProperty	EPrimalEquipmentType	-	-
+SPROP	IncarnatePlayerEquipTypeRequest	bCanEquip	BoolProperty	-	-	-
+STRUCT	IncarnationModifyStatus	-	0xc	4
+SPROP	IncarnationModifyStatus	AdditivalStatusMulti	FloatProperty	-	-	-
+SPROP	IncarnationModifyStatus	AdditionalMaxStatusValues	FloatProperty	-	-	-
+SPROP	IncarnationModifyStatus	bCurrentValuesPercentChanged	BoolProperty	-	-	-
+SPROP	IncarnationModifyStatus	bCurrentStatusValueChanged	BoolProperty	-	-	-
+SPROP	IncarnationModifyStatus	bMaxStatusValuesChanged	BoolProperty	-	-	-
+SPROP	IncarnationModifyStatus	NeedChangedType	ByteProperty	EPrimalCharacterStatusValue	-	-
+STRUCT	SlateColor	-	0x28	8
+SPROP	SlateColor	ColorUseRule	ByteProperty	ESlateColorStylingMode	-	-
+SPROP	SlateColor	SpecifiedColor	StructProperty	LinearColor	-	-
+STRUCT	Margin	-	0x10	4
+SPROP	Margin	Bottom	FloatProperty	-	-	-
+SPROP	Margin	Right	FloatProperty	-	-	-
+SPROP	Margin	Top	FloatProperty	-	-	-
+SPROP	Margin	Left	FloatProperty	-	-	-
+STRUCT	CustomItemByteArray	-	0x10	8
+SPROP	CustomItemByteArray	Bytes	ArrayProperty	-	ByteProperty	-
+STRUCT	AnimNotifySkill	-	0x28	8
+SPROP	AnimNotifySkill	ClassRef	StructProperty	StringAssetReference	-	-
+SPROP	AnimNotifySkill	DefaultClass	ClassProperty	Actor	-	-
+SPROP	AnimNotifySkill	NewSkillType	ByteProperty	SpecialSkill	-	-
+SPROP	AnimNotifySkill	AnimEventName	NameProperty	-	-	-
+STRUCT	HitResult	-	0x90	8
+SPROP	HitResult	FaceIndex	IntProperty	-	-	-
+SPROP	HitResult	BoneName	NameProperty	-	-	-
+SPROP	HitResult	Component	WeakObjectProperty	PrimitiveComponent	-	-
+SPROP	HitResult	Actor	WeakObjectProperty	Actor	-	-
+SPROP	HitResult	PhysMaterial	WeakObjectProperty	PhysicalMaterial	-	-
+SPROP	HitResult	Item	IntProperty	-	-	-
+SPROP	HitResult	PenetrationDepth	FloatProperty	-	-	-
+SPROP	HitResult	TraceEnd	StructProperty	Vector_NetQuantize	-	-
+SPROP	HitResult	TraceStart	StructProperty	Vector_NetQuantize	-	-
+SPROP	HitResult	ImpactNormal	StructProperty	Vector_NetQuantizeNormal	-	-
+SPROP	HitResult	ImpactPoint	StructProperty	Vector_NetQuantize	-	-
+SPROP	HitResult	Normal	StructProperty	Vector_NetQuantizeNormal	-	-
+SPROP	HitResult	Location	StructProperty	Vector_NetQuantize	-	-
+SPROP	HitResult	Distance	FloatProperty	-	-	-
+SPROP	HitResult	Time	FloatProperty	-	-	-
+SPROP	HitResult	bStartPenetrating	BoolProperty	-	-	-
+SPROP	HitResult	bBlockingHit	BoolProperty	-	-	-
+STRUCT	IncarnatePlayerEquipRequest	-	0x28	8
+SPROP	IncarnatePlayerEquipRequest	IncarnateEquipment_WeaponsRefs	ArrayProperty	-	StructProperty	StringAssetReference
+SPROP	IncarnatePlayerEquipRequest	IncarnateEquipment_Armors	ArrayProperty	-	StructProperty	IncarnatePlayerEquipTypeRequest
+SPROP	IncarnatePlayerEquipRequest	IncarnatePlayerIndex	IntProperty	-	-	-
+STRUCT	IncarnationModify	-	0x18	8
+SPROP	IncarnationModify	NeedChangedValueTypesSet	ArrayProperty	-	StructProperty	IncarnationModifyStatus
+SPROP	IncarnationModify	IncarnationIndex	IntProperty	-	-	-
+STRUCT	PrimalBuffSetting	-	0x18	8
+SPROP	PrimalBuffSetting	TimeBuffRef	StructProperty	StringAssetReference	-	-
+SPROP	PrimalBuffSetting	TimeBuffClass	ClassProperty	PrimalBuff	-	-
+STRUCT	SlateBrush	-	0x78	8
+SPROP	SlateBrush	bHasUObject	BoolProperty	-	-	-
+SPROP	SlateBrush	bIsDynamicallyLoaded	BoolProperty	-	-	-
+SPROP	SlateBrush	ResourceName	NameProperty	-	-	-
+SPROP	SlateBrush	ResourceObject	ObjectProperty	Object	-	-
+SPROP	SlateBrush	ImageType	ByteProperty	ESlateBrushImageType	-	-
+SPROP	SlateBrush	Mirroring	ByteProperty	ESlateBrushMirrorType	-	-
+SPROP	SlateBrush	Tiling	ByteProperty	ESlateBrushTileType	-	-
+SPROP	SlateBrush	TintColor	StructProperty	SlateColor	-	-
+SPROP	SlateBrush	Tint	StructProperty	LinearColor	-	-
+SPROP	SlateBrush	Margin	StructProperty	Margin	-	-
+SPROP	SlateBrush	DrawAs	ByteProperty	ESlateBrushDrawType	-	-
+SPROP	SlateBrush	ImageSize	StructProperty	Vector2D	-	-
+STRUCT	TeleportItem	-	0x20	8
+SPROP	TeleportItem	vecLocation	StructProperty	Vector	-	-
+SPROP	TeleportItem	strName	StrProperty	-	-	-
+STRUCT	CustomItemByteArrays	-	0x10	8
+SPROP	CustomItemByteArrays	ByteArrays	ArrayProperty	-	StructProperty	CustomItemByteArray
+STRUCT	CustomItemData	-	0x78	8
+SPROP	CustomItemData	CustomDataDoubles	StructProperty	CustomItemDoubles	-	-
+SPROP	CustomItemData	CustomDataBytes	StructProperty	CustomItemByteArrays	-	-
+SPROP	CustomItemData	CustomDataNames	ArrayProperty	-	NameProperty	-
+SPROP	CustomItemData	CustomDataClasses	ArrayProperty	-	ClassProperty	Object
+SPROP	CustomItemData	CustomDataObjects	ArrayProperty	-	ObjectProperty	Object
+SPROP	CustomItemData	CustomDataFloats	ArrayProperty	-	FloatProperty	-
+SPROP	CustomItemData	CustomDataStrings	ArrayProperty	-	StrProperty	-
+SPROP	CustomItemData	CustomDataName	NameProperty	-	-	-
+NEWCLASS	AnimNotify_AreaofEffect	AnimNotify_SpecificSkill	-	/Script/DNL
+PROP	AnimNotify_AreaofEffect	AttackType	IntProperty	-	-	-	-
+PROP	AnimNotify_AreaofEffect	SectorAngle	FloatProperty	-	-	-	-
+PROP	AnimNotify_AreaofEffect	bSectorRangeAttack	BoolProperty	-	-	-	-
+PROP	AnimNotify_AreaofEffect	Radius	FloatProperty	-	-	-	-
+NEWCLASS	AnimNotify_CustomEventWithParam	AnimNotify_CustomEvent	-	/Script/DNL
+PROP	AnimNotify_CustomEventWithParam	Parameters	ArrayProperty	-	-	NameProperty	-
+NEWCLASS	AnimNotify_DelBuffs	AnimNotify	-	/Script/DNL
+PROP	AnimNotify_DelBuffs	DeletBuffs	ArrayProperty	-	-	ClassProperty	Class
+NEWCLASS	AnimNotify_FireProject	AnimNotify_SpecificSkill	-	/Script/DNL
+PROP	AnimNotify_FireProject	FireAngle	FloatProperty	-	-	-	-
+NEWCLASS	AnimNotify_SpawnActor	AnimNotify_SpecificSkill	-	/Script/DNL
+PROP	AnimNotify_SpawnActor	SpawnActorMaxNum	IntProperty	-	-	-	-
+PROP	AnimNotify_SpawnActor	bUsingMultipleSpawn	BoolProperty	-	-	-	-
+PROP	AnimNotify_SpawnActor	MaxRadial	FloatProperty	-	-	-	-
+NEWCLASS	AnimNotify_SpecificSkill	AnimNotify	-	/Script/DNL
+PROP	AnimNotify_SpecificSkill	EventName	NameProperty	-	-	-	-
+NEWCLASS	DnlDinoAIControllerKasha	PrimalDinoAIController	0x850	/Script/DNL
+NEWCLASS	IncarnateCharacter	ShooterCharacter	0x2100	/Script/DNL
+PROP	IncarnateCharacter	bItemTypeCheckForIncarnate	ByteProperty	-	-	-	-
+PROP	IncarnateCharacter	IncarnationCharacterEquipSets	ArrayProperty	-	-	StructProperty	IncarnatePlayerEquipRequest
+PROP	IncarnateCharacter	StartFightStateTime	DoubleProperty	-	-	-	-
+PROP	IncarnateCharacter	SpecialSkillAnims	ArrayProperty	-	-	StructProperty	SpecialSkillSetting
+PROP	IncarnateCharacter	CancelStateAnim	ObjectProperty	0x20b0	AnimMontage	-	-
+PROP	IncarnateCharacter	PlayerDoubleHitAnim	StructProperty	0x2098	AnimDoubleHit	-	-
+PROP	IncarnateCharacter	DeltaFightTime	FloatProperty	-	-	-	-
+PROP	IncarnateCharacter	bInFightState	BoolProperty	-	-	-	-
+PROP	IncarnateCharacter	IncarnateIndex	IntProperty	0x2088	-	-	-
+NEWCLASS	InventoryActiveToolTipWidget	ToolTipWidget	-	/Script/DNL
+PROP	InventoryActiveToolTipWidget	ShowTipPanelWidth	FloatProperty	-	-	-	-
+PROP	InventoryActiveToolTipWidget	BPItemTemplate	ClassProperty	-	Class	-	-
+NEWCLASS	MonsterCharacterAttributeWave	PrimalDinoCharacter	0x26d0	/Script/DNL
+PROP	MonsterCharacterAttributeWave	DisappearedParticle	ObjectProperty	-	-	-	-
+NEWCLASS	MonsterCharacterFox	PrimalDinoCharacter	0x26f0	/Script/DNL
+PROP	MonsterCharacterFox	PlayMountAnim	NameProperty	-	-	-	-
+PROP	MonsterCharacterFox	MountAnimEntries	ArrayProperty	-	-	StructProperty	MountAnimEntry
+PROP	MonsterCharacterFox	TriggerBuffAnim	ObjectProperty	-	AnimMontage	-	-
+PROP	MonsterCharacterFox	TriggerBuff	ClassProperty	-	PrimalBuff	-	-
+PROP	MonsterCharacterFox	TriggerBuffRange	FloatProperty	-	-	-	-
+PROP	MonsterCharacterFox	MountMatineeClass	ClassProperty	-	MatineeActor	-	-
+PROP	MonsterCharacterFox	MountedBuff	ClassProperty	-	PrimalBuff	-	-
+NEWCLASS	PrimalAreaOfEffect	Actor	0x4a0	/Script/DNL
+PROP	PrimalAreaOfEffect	PlayerOwner	WeakObjectProperty	-	Actor	-	-
+PROP	PrimalAreaOfEffect	Buffs	ArrayProperty	-	-	WeakObjectProperty	PrimalBuff
+PROP	PrimalAreaOfEffect	OwnerTeam	IntProperty	-	-	-	-
+PROP	PrimalAreaOfEffect	CreatedTime	DoubleProperty	-	-	-	-
+PROP	PrimalAreaOfEffect	MyRootTransform	ObjectProperty	-	SceneComponent	-	-
+PROP	PrimalAreaOfEffect	TriggerComponent	ObjectProperty	-	BoxComponent	-	-
+PROP	PrimalAreaOfEffect	bEffectOnTeam	BoolProperty	-	-	-	-
+PROP	PrimalAreaOfEffect	ExsitTime	FloatProperty	-	-	-	-
+PROP	PrimalAreaOfEffect	BuffsClass	ArrayProperty	-	-	StructProperty	PrimalBuffSetting
+PROP	PrimalAreaOfEffect	bBeneficalEffect	BoolProperty	-	-	-	-
+NEWCLASS	PrimalItem_DetentionSphere	PrimalItem	-	/Script/DNL
+NEWCLASS	PrimalMagicCircleToolTipWidget	ToolTipWidget	-	/Script/DNL
+PROP	PrimalMagicCircleToolTipWidget	EnergyProgressBarName	NameProperty	-	-	-	-
+PROP	PrimalMagicCircleToolTipWidget	EarthAttributeWaveInfo	NameProperty	-	-	-	-
+PROP	PrimalMagicCircleToolTipWidget	DarkAttributeWaveInfo	NameProperty	-	-	-	-
+PROP	PrimalMagicCircleToolTipWidget	LightAttributeWaveInfo	NameProperty	-	-	-	-
+PROP	PrimalMagicCircleToolTipWidget	WindAttributeWaveInfo	NameProperty	-	-	-	-
+PROP	PrimalMagicCircleToolTipWidget	FireAttributeWaveInfo	NameProperty	-	-	-	-
+PROP	PrimalMagicCircleToolTipWidget	WaterAttributeWaveInfo	NameProperty	-	-	-	-
+PROP	PrimalMagicCircleToolTipWidget	MonsterTamerName	NameProperty	-	-	-	-
+PROP	PrimalMagicCircleToolTipWidget	MonsterLevel	NameProperty	-	-	-	-
+PROP	PrimalMagicCircleToolTipWidget	MonsterName	NameProperty	-	-	-	-
+PROP	PrimalMagicCircleToolTipWidget	MonsterIcon	NameProperty	-	-	-	-
+PROP	PrimalMagicCircleToolTipWidget	MagicCircleName	NameProperty	-	-	-	-
+NEWCLASS	PrimalStructureItemContainerClip	PrimalStructureItemContainer	0xd88	/Script/DNL
+PROP	PrimalStructureItemContainerClip	bShowRangePsyActive	BoolProperty	-	-	-	-
+PROP	PrimalStructureItemContainerClip	bEnoughAmmoPsyActive	BoolProperty	-	-	-	-
+PROP	PrimalStructureItemContainerClip	CurrentAmmoProvideNum	UInt32Property	-	-	-	-
+PROP	PrimalStructureItemContainerClip	AllowedAmmoTemplates	ArrayProperty	-	-	ClassProperty	Class
+PROP	PrimalStructureItemContainerClip	AmmoProvideNums	ArrayProperty	-	-	IntProperty	-
+PROP	PrimalStructureItemContainerClip	CollectElementTowerRange	FloatProperty	-	-	-	-
+NEWCLASS	PrimalStructurePrayRainAltar	PrimalStructureItemContainer	0xd68	/Script/DNL
+PROP	PrimalStructurePrayRainAltar	PrayRainAltarActiveCooldown	FloatProperty	-	-	-	-
+PROP	PrimalStructurePrayRainAltar	NextAllowActiveTime	FloatProperty	-	-	-	-
+NEWCLASS	PrimalStructure_MineStope	PrimalStructureItemContainer	0xd98	/Script/DNL
+PROP	PrimalStructure_MineStope	ElapseTIme	FloatProperty	-	-	-	-
+PROP	PrimalStructure_MineStope	AutoGenerateItemsWeight	ArrayProperty	-	-	FloatProperty	-
+PROP	PrimalStructure_MineStope	AutoGenerateItems	ArrayProperty	-	-	ClassProperty	Class
+PROP	PrimalStructure_MineStope	AutoGenerateItemsAmount	IntProperty	-	-	-	-
+PROP	PrimalStructure_MineStope	AutoGenerateItemsTimeInterval	FloatProperty	-	-	-	-
+PROP	PrimalStructure_MineStope	MaxItemsAmount	IntProperty	-	-	-	-
+PROP	PrimalStructure_MineStope	SkeletalMesh	ObjectProperty	-	SkeletalMeshComponent	-	-
+NEWCLASS	PrimalStructure_TeleportCircle	PrimalStructure	0xa20	/Script/DNL
+PROP	PrimalStructure_TeleportCircle	LocOffset	StructProperty	-	-	-	-
+PROP	PrimalStructure_TeleportCircle	PortalName	StrProperty	-	-	-	-
+NEWCLASS	ShooterProjectileDetentionSphere	PrimalProjectileArrow	0x7d8	/Script/DNL
+NEWCLASS	ShooterWeaponDetentionSphere	PrimalWeaponBow	0xd50	/Script/DNL
+PROP	ShooterWeaponDetentionSphere	BlackDinos	ArrayProperty	-	-	ClassProperty	PrimalDinoCharacter
+PROP	ShooterWeaponDetentionSphere	WhiteDinos	ArrayProperty	-	-	ClassProperty	PrimalDinoCharacter
+PROP	ShooterWeaponDetentionSphere	bHasCaptured	BoolProperty	-	-	-	-
+PROP	ShooterWeaponDetentionSphere	DisappearFX	ObjectProperty	-	ParticleSystem	-	-
+PROP	ShooterWeaponDetentionSphere	EffectSavePetParameter	StructProperty	-	EffectHandle	-	-
+PROP	ShooterWeaponDetentionSphere	CapturedMesh	ObjectProperty	-	SkeletalMeshComponent	-	-
+NEWCLASS	SnTriggeredSound	Actor	0x478	/Script/DNL
+PROP	SnTriggeredSound	bCurrentState	BoolProperty	-	-	-	-
+PROP	SnTriggeredSound	bSoundOnByDefault	BoolProperty	-	-	-	-
+PROP	SnTriggeredSound	SoundCueComponent	ObjectProperty	-	AudioComponent	-	-
+PROP	SnTriggeredSound	bPlayIfNoPlayerAround	BoolProperty	-	-	-	-
+PROP	SnTriggeredSound	SoundCue	ObjectProperty	-	SoundCue	-	-
+NEWCLASS	StructRestrictionInfos	Object	-	/Script/DNL
+PROP	StructRestrictionInfos	TextInfos	ArrayProperty	-	-	StructProperty	-
+NEWCLASS	StructureRestrictionVolume	Volume	0x4e8	/Script/DNL
+PROP	StructureRestrictionVolume	CurrentQuantity	IntProperty	-	-	-	-
+PROP	StructureRestrictionVolume	IgnoreStructureClass	ArrayProperty	-	-	ClassProperty	Class
+PROP	StructureRestrictionVolume	MaxQuantity	IntProperty	-	-	-	-
+PROP	StructureRestrictionVolume	bDisabled	BoolProperty	-	-	-	-
+PROP	StructureRestrictionVolume	TextId	IntProperty	-	-	-	-
+PROP	StructureRestrictionVolume	LeaveVolumeText	StrProperty	-	-	-	-
+PROP	StructureRestrictionVolume	EnterVolumeText	StrProperty	-	-	-	-
+PROP	StructureRestrictionVolume	VolumeName	StrProperty	-	-	-	-
+NEWCLASS	TeleportationCircle	TriggerBase	0x478	/Script/DNL
+PROP	TeleportationCircle	TeleportPortals	ArrayProperty	-	-	StructProperty	TeleportItem
+NEWCLASS	UI_TaskDnlList	PrimalUI	-	/Script/DNL
+PROP	UI_TaskDnlList	MainNpcCompletedColor	StructProperty	-	LinearColor	-	-
+PROP	UI_TaskDnlList	MainTxtLockColor	StructProperty	-	LinearColor	-	-
+PROP	UI_TaskDnlList	MainNpcLockColor	StructProperty	-	LinearColor	-	-
+PROP	UI_TaskDnlList	MainTxtCompletedColor	StructProperty	-	LinearColor	-	-
+NEWCLASS	UI_TaskDnlPrerequisite	PrimalUI	-	/Script/DNL
+NEWCLASS	UI_TaskDnlReward	PrimalUI	-	/Script/DNL
+PROP	UI_TaskDnlReward	AchievementTxtPostfix	StrProperty	-	-	-	-
+PROP	UI_TaskDnlReward	AchievementTxtMiddle	StrProperty	-	-	-	-
+PROP	UI_TaskDnlReward	NameAndLvlTxtMiddle	StrProperty	-	-	-	-
+PROP	UI_TaskDnlReward	AchievementTxtPrefix	StrProperty	-	-	-	-
+PROP	UI_TaskDnlReward	ExpTxtPostfix	StrProperty	-	-	-	-
+PROP	UI_TaskDnlReward	ExpTxtPrefix	StrProperty	-	-	-	-
+PROP	UI_TaskDnlReward	ExpIcon	StructProperty	-	-	-	-
+PROP	UI_TaskDnlReward	ItemTxtPostfix	StrProperty	-	-	-	-
+PROP	UI_TaskDnlReward	ItemTxtMiddle	StrProperty	-	-	-	-
+PROP	UI_TaskDnlReward	ItemTxtPrefix	StrProperty	-	-	-	-
+NEWCLASS	UI_TaskDnlTarget	PrimalUI	-	/Script/DNL
+NEWCLASS	UI_TaskMainDNL	PrimalUI	-	/Script/DNL
+PROP	UI_TaskMainDNL	TaskNpcIcon	StructProperty	-	SlateBrush	-	-
+PROP	UI_TaskMainDNL	XStr	StrProperty	-	-	-	-
+PROP	UI_TaskMainDNL	UnCompletedColor	StructProperty	-	LinearColor	-	-
+PROP	UI_TaskMainDNL	CompletedColor	StructProperty	-	LinearColor	-	-
+PROP	UI_TaskMainDNL	PostfixUnCompletedTxt	StrProperty	-	-	-	-
+PROP	UI_TaskMainDNL	PostfixCompletedTxt	StrProperty	-	-	-	-
+PROP	UI_TaskMainDNL	PrerequisiteTxt	ArrayProperty	-	-	StructProperty	StartQuestUnlockTxt
+PROP	UI_TaskMainDNL	UTaskDnlPrerequisite	ClassProperty	-	UI_TaskDnlPrerequisite	-	-
+PROP	UI_TaskMainDNL	UTaskDnlReward	ClassProperty	-	UI_TaskDnlReward	-	-
+PROP	UI_TaskMainDNL	UTaskDnlTarget	ClassProperty	-	UI_TaskDnlTarget	-	-
+PROP	UI_TaskMainDNL	UTaskDnlList	ClassProperty	0x590	UI_TaskDnlList	-	-
+PROP	UI_TaskMainDNL	PrerequisiteTitleTxt	StrProperty	0x580	-	-	-
+PROP	UI_TaskMainDNL	RewardTitleTxt	StrProperty	0x570	-	-	-
+PROP	UI_TaskMainDNL	SubTitleTxtPrefix	StrProperty	0x560	-	-	-
+PROP	UI_TaskMainDNL	SubTitleTxtColor	StructProperty	0x550	LinearColor	-	-
+PROP	UI_TaskMainDNL	MainTxtPostfix	StrProperty	0x540	-	-	-
+PROP	UI_TaskMainDNL	RankStr	StrProperty	0x530	-	-	-
+NEWCLASS	UI_TechnicTreeDnl	PrimalUI	-	/Script/DNL
+PROP	UI_TechnicTreeDnl	MiddleAndDownSpace	FloatProperty	-	-	-	-
+PROP	UI_TechnicTreeDnl	TechnicSubRankSkillsWidgetUI	ClassProperty	-	TechnicListItem	-	-
+PROP	UI_TechnicTreeDnl	TechnicSubPrerequisiteWidgetUI	ClassProperty	-	UI_Widget	-	-
+PROP	UI_TechnicTreeDnl	TechnicSubRewardWidgetUI	ClassProperty	-	UI_Widget	-	-
+PROP	UI_TechnicTreeDnl	TechnicSubUnLockableWidgetUI	ClassProperty	-	UI_Widget	-	-
+PROP	UI_TechnicTreeDnl	TechnicSubListWidgetUI	ClassProperty	-	TechnicItemButton	-	-
+PROP	UI_TechnicTreeDnl	TechnicMainListWidgetUI	ClassProperty	-	UI_Widget	-	-
+PROP	UI_TechnicTreeDnl	LockTxtColor	StructProperty	-	LinearColor	-	-
+PROP	UI_TechnicTreeDnl	UnlockTxtColor	StructProperty	-	LinearColor	-	-
+PROP	UI_TechnicTreeDnl	SubIconColor	StructProperty	-	LinearColor	-	-
+PROP	UI_TechnicTreeDnl	SubSelectIconColor	StructProperty	0x718	LinearColor	-	-
+PROP	UI_TechnicTreeDnl	MainIconColor	StructProperty	0x708	LinearColor	-	-
+PROP	UI_TechnicTreeDnl	MainSelectIconColor	StructProperty	0x6f8	LinearColor	-	-
+PROP	UI_TechnicTreeDnl	LockIcon	StructProperty	0x680	SlateBrush	-	-
+PROP	UI_TechnicTreeDnl	UnlockIcon	StructProperty	0x608	SlateBrush	-	-
+PROP	UI_TechnicTreeDnl	LockColor	StructProperty	0x5f8	LinearColor	-	-
+PROP	UI_TechnicTreeDnl	UnlockColor	StructProperty	0x5e8	LinearColor	-	-
+PROP	UI_TechnicTreeDnl	PerCent	StrProperty	0x5d8	-	-	-
+PROP	UI_TechnicTreeDnl	ObliqueLine	StrProperty	0x5c8	-	-	-
+PROP	UI_TechnicTreeDnl	PlayerLevelTxtStr	StrProperty	0x5b8	-	-	-
+PROP	UI_TechnicTreeDnl	RankTxtStr	StrProperty	0x5a8	-	-	-
+PROP	UI_TechnicTreeDnl	TipsTxtNull	StrProperty	0x598	-	-	-
+PROP	UI_TechnicTreeDnl	TipsTxtNames	ArrayProperty	0x588	-	NameProperty	-
+PROP	UI_TechnicTreeDnl	TipsCanvasPanel	NameProperty	0x580	-	-	-
+PROP	UI_TechnicTreeDnl	RankDownBtnTipsStr	StrProperty	0x570	-	-	-
+PROP	UI_TechnicTreeDnl	RankUpBtnTipsStr	StrProperty	0x560	-	-	-
+PROP	UI_TechnicTreeDnl	AllUnlockColor	StructProperty	0x550	LinearColor	-	-
+PROP	UI_TechnicTreeDnl	AllUnlockStrPostfix	StrProperty	0x540	-	-	-
+PROP	UI_TechnicTreeDnl	AllUnlockStrPrefix	StrProperty	0x530	-	-	-
+NEWCLASS	UI_TeleportItem	PrimalUI	-	/Script/DNL
+NEWCLASS	UI_TeleportPortal	PrimalUI	-	/Script/DNL
+PROP	UI_TeleportPortal	TeleportItemTemplate	ClassProperty	-	Class	-	-
+NEWCLASS	UI_Widget	PrimalUI	-	/Script/DNL
+PROP	UI_Widget	AchievementTxtPostfix	StrProperty	-	-	-	-
+PROP	UI_Widget	AchievementTxtMiddle	StrProperty	-	-	-	-
+PROP	UI_Widget	NameAndLvlTxtMiddle	StrProperty	-	-	-	-
+PROP	UI_Widget	AchievementTxtPrefix	StrProperty	-	-	-	-
+PROP	UI_Widget	ExpTxtPostfix	StrProperty	-	-	-	-
+PROP	UI_Widget	ExpTxtPrefix	StrProperty	-	-	-	-
+PROP	UI_Widget	ExpIcon	StructProperty	-	-	-	-
+PROP	UI_Widget	ItemTxtPostfix	StrProperty	-	-	-	-
+PROP	UI_Widget	ItemTxtMiddle	StrProperty	-	-	-	-
+PROP	UI_Widget	ItemTxtPrefix	StrProperty	-	-	-	-
+PROP	PrimalGameData	Sound_GenericUnboardPassenger	ObjectProperty	0x4008	SoundBase	-	-
+PROP	PrimalGameData	StructRestrictionInfos	ClassProperty	0x4000	StructRestrictionInfos	-	-
+PROP	PrimalGameData	MapInfos	ArrayProperty	0x3fe0	-	StructProperty	MapInfo
+PROP	PrimalGameData	IncarnateStatusValuesModify	ArrayProperty	0x3fd0	-	StructProperty	IncarnationModify
+PROP	PrimalGameData	PlayerCharacterIncarnations	ArrayProperty	0x3fc0	-	StructProperty	PlayerCharacterGenderDefinition
+PROP	PrimalGameData	AcidRainDuration	IntProperty	0x3d58	-	-	-
+PROP	PrimalGameData	PlayerSpawnRegionsArray	ArrayProperty	0xf20	-	StructProperty	MapPlayerSpawnRegions
+PROP	ShooterDamageType	bIsOnlyChargeEneryToMagicCircle	BoolProperty	-	-	-	-
+PROP	PrimalItem	CustomItemDatas	ArrayProperty	0x7f8	-	StructProperty	CustomItemData
+PROP	PrimalItem	SavedParamString	StrProperty	0x118	-	-	-
+PROP	ShooterHUD	bShowLocationPos	BoolProperty	-	-	-	-
+PROP	ShooterHUD	RidingGiantIcon	StructProperty	0xb08	SlateBrush	-	-
+PROP	ShooterHUD	GiantExpelTips	StrProperty	0xaf8	-	-	-
+PROP	ShooterHUD	GiantDevourTips	StrProperty	0xae8	-	-	-
+PROP	ShooterHUD	TeleportPortalUITemplate	ClassProperty	0xae0	Class	-	-
+PROP	ShooterHUD	pTaskMainDNLUI	ObjectProperty	0x910	-	-	-
+PROP	ShooterHUD	DrinkWaterStr	StrProperty	0x590	-	-	-
+PROP	ShooterHUD	WaterStr	StrProperty	0x580	-	-	-
+PROP	PrimalInventoryComponent	RemoteInventoryCheckTraceOffset	StructProperty	-	Vector	-	-
+PROP	PrimalInventoryComponent	bIgnoreDefaultEquipItems	BoolProperty	-	-	-	-
+PROP	PrimalGameDataTask	TaskItemRenovateTime	FloatProperty	0x34	-	-	-
+PROP	ShooterPlayerController	theRestrictionVolumeQTY	IntProperty	-	-	-	-
+PROP	ShooterPlayerController	LastStaredMonsterTime	FloatProperty	-	-	-	-
+PROP	ShooterPlayerController	SavedIncarnationIndex	IntProperty	-	-	-	-
+PROP	DataListEntryButton_PrimalItem	ProhibitIcon	ObjectProperty	0x6d0	Texture2D	-	-
+PROP	DroppedItem	FreezePhysicsAfterTime	FloatProperty	-	-	-	-
+PROP	PrimalHarvestingComponent	TriggerAddBuffRange	FloatProperty	-	-	-	-
+PROP	PrimalHarvestingComponent	TriggerCheckIntervalTime	FloatProperty	-	-	-	-
+PROP	PrimalHarvestingComponent	TriggerBuff	ClassProperty	0x2c8	PrimalBuff	-	-
+PROP	PrimalHarvestingComponent	TriggerProbability	FloatProperty	0x2c0	-	-	-
+PROP	PrimalAIStateDinoRangedState	bIsContinuousFire	BoolProperty	-	-	-	-
+PROP	PrimalCharacter	RidingMonsterDevourTimeIcon	StructProperty	0x1318	SlateBrush	-	-
+PROP	PrimalCharacter	bBPManagedFPVViewLocation	BoolProperty	-	-	-	-
+PROP	PrimalCharacter	bBPCameraRotationFinal	BoolProperty	-	-	-	-
+PROP	PrimalCharacter	bUseBPOverrideCharacterNewFallVelocity	BoolProperty	-	-	-	-
+PROP	PrimalCharacter	bUseBPOnMovementModeChangedNotify	BoolProperty	-	-	-	-
+PROP	PrimalCharacter	bPreventMovement	BoolProperty	-	-	-	-
+PROP	PrimalCharacter	CharacterStatusStatePsys	ObjectProperty	0x1248	ParticleSystemComponent	-	-
+PROP	PrimalCharacter	AnimNotifySkillSet	ArrayProperty	0x1238	-	StructProperty	AnimNotifySkill
+PROP	PrimalCharacter	CorpseDestructionTimer	DoubleProperty	0xf40	-	-	-
+PROP	PrimalCharacter	bIsDevoured	BoolProperty	-	-	-	-
+PROP	PrimalCharacter	CarryingDino	WeakObjectProperty	0x848	PrimalDinoCharacter	-	-
+PROP	Town	bShowNotifyText	BoolProperty	-	-	-	-
+PROP	PrimalDinoCharacter	bIsInUseExternalSpecialOperationStatus	BoolProperty	-	-	-	-
+PROP	PrimalDinoCharacter	BuffRelativeScale	StructProperty	0x2690	Vector	-	-
+PROP	PrimalDinoCharacter	TempAutoFadeOutTime	DoubleProperty	0x2688	-	-	-
+PROP	PrimalDinoCharacter	AutoFadeOutTime	DoubleProperty	0x2680	-	-	-
+PROP	PrimalDinoCharacter	SavedPassengerPerSeat	ArrayProperty	0x2670	-	ObjectProperty	PrimalCharacter
+PROP	PrimalDinoCharacter	PassengerFPVCameraRootSocket	NameProperty	0x2664	-	-	-
+PROP	PrimalDinoCharacter	bUseBPCanDragCharacter	BoolProperty	-	-	-	-
+PROP	PrimalDinoCharacter	PassengerBoneNameOverride	NameProperty	0x2658	-	-	-
+PROP	PrimalDinoCharacter	bOverrideRotationOnCarriedCharacter	BoolProperty	-	-	-	-
+PROP	PrimalDinoCharacter	bAdvancedCarryRelease	BoolProperty	-	-	-	-
+PROP	PrimalDinoCharacter	bUseBPGetDragSocketDinoName	BoolProperty	-	-	-	-
+PROP	PrimalDinoCharacter	CarryCameraYawOffset	FloatProperty	0x264c	-	-	-
+PROP	PrimalDinoCharacter	bUseBPCanTakePassenger	BoolProperty	-	-	-	-
+PROP	PrimalDinoCharacter	bUseSaddlePassengerSeatsWhenAvailable	BoolProperty	-	-	-	-
+PROP	PrimalDinoCharacter	bAddPassengerSeatMultiUseEntries	BoolProperty	-	-	-	-
+PROP	PrimalDinoCharacter	bAllowTogglingPublicSeating	BoolProperty	-	-	-	-
+PROP	PrimalDinoCharacter	bAllowPublicSeating	BoolProperty	-	-	-	-
+PROP	PrimalDinoCharacter	DinoWithDinoPassengerAnim	ObjectProperty	0x2640	-	-	-
+PROP	PrimalDinoCharacter	bForceAllowPvECarry	BoolProperty	-	-	-	-
+PROP	PrimalDinoCharacter	bAllowCarryFlyerDinos	BoolProperty	-	-	-	-
+PROP	PrimalDinoCharacter	ExtraTamedBaseHealthMultiplier	FloatProperty	0x262c	-	-	-
+PROP	PrimalDinoCharacter	bCheckBPAllowCarryCharacter	BoolProperty	-	-	-	-
+PROP	PrimalDinoCharacter	bAllowCarryCharacterWithoutRider	BoolProperty	-	-	-	-
+PROP	PrimalDinoCharacter	bIsCarryingPassenger	BoolProperty	-	-	-	-
+PROP	PrimalDinoCharacter	bIsCarryingCharacter	BoolProperty	-	-	-	-
+PROP	PrimalDinoCharacter	bUseBP_OnPostNetReplication	BoolProperty	-	-	-	-
+PROP	PrimalDinoCharacter	bDisallowPostNetReplication	BoolProperty	-	-	-	-
+PROP	PrimalDinoCharacter	bForcePerFrameTicking	BoolProperty	-	-	-	-
+PROP	PrimalDinoCharacter	bIsWithinAttackState	BoolProperty	-	-	-	-
+PROP	PrimalDinoCharacter	bEnableTeleport	BoolProperty	-	-	-	-
+PROP	PrimalDinoCharacter	bDebugAttack	BoolProperty	-	-	-	-
+PROP	PrimalDinoCharacter	EyePoint	NameProperty	0x2618	-	-	-
+PROP	PrimalDinoCharacter	VineClass	ClassProperty	0x2610	VineActor	-	-
+PROP	PrimalDinoCharacter	BeStaredAddAggroAmount	FloatProperty	0x2608	-	-	-
+PROP	PrimalDinoCharacter	BeStaredPlayAnim	ObjectProperty	0x2600	-	-	-
+PROP	PrimalDinoCharacter	BeStaredContinuousTime	FloatProperty	0x25fc	-	-	-
+PROP	PrimalDinoCharacter	bIsAddAggroOnStaredByPlayer	BoolProperty	-	-	-	-
+PROP	PrimalDinoCharacter	bIsInOrdinaryTamingPhase	BoolProperty	-	-	-	-
+PROP	PrimalDinoCharacter	bIsInMagicCircleTamingPhase	BoolProperty	-	-	-	-
+PROP	PrimalDinoCharacter	AccumulatedAttributeWaveValues	FloatProperty	0x25b0	-	-	-
+PROP	PrimalDinoCharacter	MagicCircleLocOffset	StructProperty	0x2554	Vector	-	-
+PROP	PrimalDinoCharacter	MagicCircleFinalSize	FloatProperty	0x2550	-	-	-
+PROP	PrimalDinoCharacter	TamingMonsterRewardInfo	ArrayProperty	0x2540	-	StructProperty	TamingMonsterRewardInfo
+PROP	PrimalDinoCharacter	TamingMagicCircleClass	ClassProperty	0x2538	Actor	-	-
+PROP	PrimalDinoCharacter	MagicCircleEnergyDecreaseMultiplier	FloatProperty	0x2530	-	-	-
+PROP	PrimalDinoCharacter	FulfilWeakPointRequiredValueAnim	ObjectProperty	0x2528	-	-	-
+PROP	PrimalDinoCharacter	MonsterWeakAnim	ObjectProperty	0x2520	-	-	-
+PROP	PrimalDinoCharacter	MagicCircleHornQuantity	IntProperty	0x251c	-	-	-
+PROP	PrimalDinoCharacter	HitWeakPointReductionIntervalTime	FloatProperty	0x2518	-	-	-
+PROP	PrimalDinoCharacter	HitWeakPointReducedValuePerInterval	FloatProperty	0x2514	-	-	-
+PROP	PrimalDinoCharacter	MonsterWeakPointFlag	ByteProperty	0x2510	EPrimalEquipmentType	-	-
+PROP	PrimalDinoCharacter	MonsterWeakPoints	ArrayProperty	0x2500	-	StructProperty	WeakPointInfo
+PROP	PrimalDinoCharacter	CrazyBuff	ClassProperty	0x24f8	PrimalBuff	-	-
+PROP	PrimalDinoCharacter	WeakBuff	ClassProperty	0x24f0	PrimalBuff	-	-
+PROP	PrimalDinoCharacter	WeakHealthPercent	FloatProperty	0x24ec	-	-	-
+PROP	PrimalDinoCharacter	NormalHealthPercent	FloatProperty	0x24e8	-	-	-
+PROP	PrimalDinoCharacter	bCanBeMagicCircleTamed	BoolProperty	-	-	-	-
+PROP	PrimalDinoCharacter	BuyTextValue	StrProperty	0x23c0	-	-	-
+PROP	PrimalDinoCharacter	BoostCropMultiplierPerLevel	FloatProperty	0x2314	-	-	-
+PROP	PrimalDinoCharacter	BaseBoostCropMultiplier	FloatProperty	0x2310	-	-	-
+PROP	PrimalDinoCharacter	bCancelInterpolation	BoolProperty	-	-	-	-
+PROP	PrimalDinoCharacter	DinoSizeandTameArray	ArrayProperty	0x13b8	-	StrProperty	-
+PROP	DnlDinoCharacterGiantBufo	TempAutoDevourTime	DoubleProperty	-	-	-	-
+PROP	DnlDinoCharacterGiantBufo	AutoDevourTime	DoubleProperty	-	-	-	-
+PROP	DnlDinoCharacterGiantBufo	RidingStateDevourTime	FloatProperty	-	-	-	-
+PROP	DnlDinoCharacterGiantBufo	DevouredCharacter	WeakObjectProperty	0x2724	PrimalCharacter	-	-
+PROP	DnlDinoCharacterGiantBufo	bHasAttacked	BoolProperty	-	-	-	-
+PROP	DnlDinoCharacterGiantBufo	bHasAggro	BoolProperty	-	-	-	-
+PROP	DnlDinoCharacterHarpyBoss	ShieldSocket	NameProperty	-	-	-	-
+PROP	DnlDinoCharacterKasha	CurrVisData	StructProperty	-	VisibilityData	-	-
+PROP	DnlDinoCharacterKasha	TamedMaterialParamValue	FloatProperty	-	-	-	-
+PROP	DnlDinoCharacterKasha	VisibilityMaterialParamName	NameProperty	-	-	-	-
+PROP	DnlDinoCharacterKasha	InvisMaterial	ObjectProperty	-	MaterialInterface	-	-
+PROP	DnlDinoCharacterKasha	InVisibilityDelayTimeSecs	FloatProperty	-	-	-	-
+PROP	DnlDinoCharacterKasha	InVisibilityTransitionTimeSecs	FloatProperty	-	-	-	-
+PROP	DnlDinoCharacterKasha	VisibilityTransitionTimeSecs	FloatProperty	0x27e4	-	-	-
+PROP	DnlDinoCharacterKasha	MaxWalkSpeedOffset	FloatProperty	0x27e0	-	-	-
+PROP	DnlDinoCharacterKasha	MinStalkDist	FloatProperty	0x27d4	-	-	-
+PROP	DnlDinoCharacterKasha	MaxStalkDist	FloatProperty	0x27d0	-	-	-
+PROP	DnlDinoCharacterKasha	bIsStalking	BoolProperty	-	-	-	-
+PROP	DnlDinoCharacterKasha	InvisPoseableMesh	ObjectProperty	0x27c0	PoseableMeshComponent	-	-
+PROP	DnlDinoCharacterKasha	NoStaminaBlinkNotifyMessage	StrProperty	0x27b0	-	-	-
+PROP	DnlDinoCharacterKasha	InValidBlinkLocationNotifyMessage	StrProperty	0x27a0	-	-	-
+PROP	DnlDinoCharacterKasha	InvisMeshMaterialInstances	ArrayProperty	0x2790	-	ObjectProperty	MaterialInstanceDynamic
+PROP	DnlDinoCharacterKasha	InValidBlinkLocationColor	StructProperty	0x2770	LinearColor	-	-
+PROP	DnlDinoCharacterKasha	ValidBlinkLocationColor	StructProperty	0x2760	LinearColor	-	-
+PROP	DnlDinoCharacterKasha	MaxTamedBlinkVertDist	FloatProperty	0x2740	-	-	-
+PROP	DnlDinoCharacterKasha	MaxTamedBlinkDistanceSqrd	FloatProperty	0x273c	-	-	-
+PROP	DnlDinoCharacterKasha	CurrentBlinkRot	StructProperty	0x2710	Rotator	-	-
+PROP	DnlDinoCharacterKasha	CurrentBlinkLoc	StructProperty	0x2704	Vector	-	-
+PROP	DnlDinoCharacterKasha	TraversingBlinkMaxCoolDownTimeSecs	FloatProperty	0x26fc	-	-	-
+PROP	DnlDinoCharacterKasha	TraversingBlinkMinCoolDownTimeSecs	FloatProperty	0x26f8	-	-	-
+PROP	DnlDinoCharacterKasha	TraversingBlinkDistVariance	FloatProperty	0x26f4	-	-	-
+PROP	DnlDinoCharacterKasha	TraversingBlinkDist	FloatProperty	0x26f0	-	-	-
+PROP	DnlDinoCharacterKasha	CombatBlinkMaxCoolDownTimeSecs	FloatProperty	0x26e4	-	-	-
+PROP	DnlDinoCharacterKasha	CombatBlinkMinCoolDownTimeSecs	FloatProperty	0x26e0	-	-	-
+PROP	DnlDinoCharacterKasha	CombatBlinkPercentChance	FloatProperty	0x26dc	-	-	-
+PROP	DnlDinoCharacterKasha	CombatBlinkDistVariance	FloatProperty	0x26d8	-	-	-
+PROP	DnlDinoCharacterKasha	CombatBlinkDist	FloatProperty	0x26d4	-	-	-
+PROP	DnlDinoCharacterKasha	bReadyToBlink	BoolProperty	-	-	-	-
+PROP	DnlDinoCharacterKasha	BlinkMaxHeight	FloatProperty	0x26b8	-	-	-
+PROP	HumanNpcPrimalCharacter	bDoNotDestroyOnNotInit	BoolProperty	-	-	-	-
+PROP	PrimalMobileFortress	StructureDoors	ArrayProperty	-	-	StructProperty	StructureDoorInfo
+PROP	ShooterCharacter	bShouldInvertTurnInput	BoolProperty	-	-	-	-
+PROP	ShooterCharacter	DevourerCameraAdditionalDist	FloatProperty	0x1ffc	-	-	-
+PROP	ShooterCharacter	MagicHiddenCameraOffsetMult	StructProperty	0x1ff0	Vector	-	-
+PROP	ShooterCharacter	MagicHiddenCameraOffset	StructProperty	0x1fe4	Vector	-	-
+PROP	ShooterCharacter	bMagicHidden	BoolProperty	-	-	-	-
+PROP	ShooterCharacter	AttackDinoAIs	ArrayProperty	0x1fd0	-	ObjectProperty	PrimalDinoAIController
+PROP	ShooterCharacter	RecordHiddenSubstite	ObjectProperty	0x1fb8	Actor	-	-
+PROP	ShooterCharacter	RecordBuff	ObjectProperty	0x1fb0	PrimalBuff	-	-
+PROP	ShooterCharacter	GrabEnergyAnim	ObjectProperty	0x1f70	-	-	-
+PROP	ShooterCharacter	IncarnateEventName	NameProperty	0x1f64	-	-	-
+PROP	ShooterCharacter	CorpseOwnerUniqueID	StrProperty	0x1530	-	-	-
+PROP	UI_Spawn	ScreenPercentage	IntProperty	0x534	-	-	-
+PROP	UI_Spawn	CanScreenPercentage	BoolProperty	-	-	-	-
+PROP	UI_Spawn	IsShowHeadButton	BoolProperty	-	-	-	-
+PROP	PrimalCharacterStatusComponent	WeightMultiplierForCarriedPassengers	FloatProperty	-	-	-	-
+PROP	PrimalCharacterStatusComponent	TamedBaseHealthMultiplier	FloatProperty	0x1184	-	-	-
+PROP	PrimalCharacterStatusComponent	DinoImprintingQuality	FloatProperty	0x1180	-	-	-
+PROP	PrimalCharacterStatusComponent	DinoMaxStatAddMultiplierImprinting	FloatProperty	0x1134	-	-	-
+PROP	PrimalCharacterStatusComponent	ItemWeightScale	FloatProperty	0xb34	-	-	-
+PROP	PrimalDinoStatusComponent	MaxMagicCircleTamingEffectivenessMultiplier	FloatProperty	-	-	-	-
+PROP	PrimalBuff	bUseBPCanBeCarried	BoolProperty	-	-	-	-
+PROP	PrimalBuff	bDoCharacterDetachmentIncludeCarrying	BoolProperty	-	-	-	-
+PROP	PrimalBuff	bDoCharacterDetachmentIncludeRiding	BoolProperty	-	-	-	-
+PROP	PrimalBuff	bDoCharacterDetachment	BoolProperty	-	-	-	-
+PROP	PrimalBuff	bIsCarryBuff	BoolProperty	-	-	-	-
+PROP	PrimalBuff	ReduceRationRateMultiplier	FloatProperty	-	-	-	-
+PROP	PrimalBuff	bAlwaysSlowInstigatorFalling	BoolProperty	-	-	-	-
+PROP	PrimalStructure	bPreventDestroyed	BoolProperty	-	-	-	-
+PROP	PrimalStructure	bSeatedDisableCollisionCheck	BoolProperty	-	-	-	-
+PROP	PrimalStructure	OwnerUniqueID	StrProperty	0x820	-	-	-
+PROP	PrimalStructureItemContainer	BonfireDanceInfos	StructProperty	-	BonfireDanceInfo	-	-
+PROP	PrimalStructureItemContainer	bAllowMusicPlayBack	ByteProperty	-	-	-	-
+PROP	PrimalStructureItemContainer	bStopTick	BoolProperty	-	-	-	-
+PROP	PrimalStructureItemContainer	bIsDanceBusy	BoolProperty	-	-	-	-
+PROP	PrimalStructureItemContainer	BonfireDanceMusicHandle	ObjectProperty	-	AudioComponent	-	-
+PROP	PrimalStructureItemContainer	BonfireMusicComponentName	StrProperty	0xce0	-	-	-
+PROP	PrimalStructureItemContainer	BonfireCureRadius	FloatProperty	-	-	-	-
+PROP	PrimalStructureItemContainer	BonfireProduce	ArrayProperty	0xcc8	-	StructProperty	BonfireProduceItem
+PROP	PrimalStructureItemContainer	bBonfire	BoolProperty	-	-	-	-
+PROP	PrimalStructureItemContainer	BonfireDurabilityConsume	StructProperty	0xcb8	BonfireDurability	-	-
+PROP	PrimalStructureItemContainer	bNotAllowAutoConsumeFuel	BoolProperty	-	-	-	-
+PROP	PrimalItem_Magic	IncarnateIndex	IntProperty	-	-	-	-
+PROP	PrimalItem_Magic	LeaveStopDelay	FloatProperty	-	-	-	-
+PROP	PrimalItem_Magic	StopDelay	FloatProperty	-	-	-	-
+PROP	PrimalItem_Magic	HiddenSubstites	ArrayProperty	-	-	ClassProperty	Actor
+PROP	PrimalStructureMagicCircle	MagicCircleEffect2	ObjectProperty	-	ParticleSystemComponent	-	-
+PROP	PrimalStructureMagicCircle	MagicCircleEffect1	ObjectProperty	-	ParticleSystemComponent	-	-
+PROP	PrimalStructureMagicCircle	MyInventoryComponent	ObjectProperty	0x528	PrimalInventoryComponent	-	-
+PROP	PrimalStructureMagicCircle	BumpAttributeWaveNotifyText	StrProperty	0x518	-	-	-
+PROP	PrimalStructureMagicCircle	ExitMagicCircleNotifyText	StrProperty	0x508	-	-	-
+PROP	PrimalStructureMagicCircle	SendNotificationRange	FloatProperty	-	-	-	-
+PROP	PrimalStructureMagicCircle	DescriptiveName	StrProperty	0x4f0	-	-	-
+PROP	PrimalStructureMagicCircle	OverlayTooltipScale	StructProperty	0x4e8	Vector2D	-	-
+PROP	PrimalStructureMagicCircle	OverlayTooltipPadding	StructProperty	0x4e0	Vector2D	-	-
+PROP	PrimalStructureMagicCircle	MagicCircleToolTipWidget	ClassProperty	0x4d8	Class	-	-
+PROP	PrimalStructureMagicCircle	AttributeWaveInfos	ArrayProperty	0x4c8	-	StructProperty	AttributeWaveInfo
+PROP	PrimalStructureMagicCircle	AttributeWaveClass	ClassProperty	0x4c0	MonsterCharacterAttributeWave	-	-
+PROP	PrimalStructureMagicCircle	FadeTime	FloatProperty	0x4b8	-	-	-
+PROP	PrimalStructureMagicCircle	CoolPromptSound	ObjectProperty	0x4b0	-	-	-
+PROP	PrimalStructureMagicCircle	ChargeEnergySound	ObjectProperty	0x4a8	-	-	-
+PROP	PrimalStructureMagicCircle	CapsuleComponent	ObjectProperty	0x478	CapsuleComponent	-	-
+PROP	PrimalStructureBed	bTraveServer	BoolProperty	-	-	-	-
+PROP	APrimalStructureAltar	CallBossName	StrProperty	-	-	-	-
+PROP	APrimalStructureAltar	bCallBoss	BoolProperty	-	-	-	-
+PROP	APrimalStructureAltar	AltarActiveCooldown	FloatProperty	-	-	-	-
+PROP	APrimalStructureAltar	NextAllowActiveTime	FloatProperty	-	-	-	-
+PROP	PrimalStructure_ForgingTable	bShowOnce	BoolProperty	-	-	-	-
+PROP	PrimalStructure_ForgingTable	bPreForgingManVisible	BoolProperty	-	-	-	-
+PROP	PrimalStructure_ForgingTable	bIsForgingManVisible	BoolProperty	-	-	-	-
+PROP	PrimalStructure_ForgingTable	ForgingState	ByteProperty	0xda8	-	-	-
+PROP	PrimalStructure_ForgingTable	FadeTime	FloatProperty	0xd88	-	-	-
+PROP	PrimalStructure_ForgingTable	ForgingManMesh	ObjectProperty	0xd60	SkeletalMeshComponent	-	-
+PROP	BufferAndDebufferIcons	Txt_tipsNames	NameProperty	-	-	-	-
+PROP	InfoWindowHUD	UTaskDnlTarget	ClassProperty	-	UI_TaskDnlTarget	-	-
+PROP	InfoWindowHUD	UnCompletedColor	StructProperty	-	LinearColor	-	-
+PROP	InfoWindowHUD	CompletedColor	StructProperty	-	LinearColor	-	-
+PROP	InfoWindowHUD	TaskNpcNoSoundTime	FloatProperty	-	-	-	-
+PROP	InfoWindowHUD	TaskEndTimes	FloatProperty	-	-	-	-
+PROP	InfoWindowHUD	TaskInfoTimes	FloatProperty	-	-	-	-
+PROP	InfoWindowHUD	TaskEndSound	ObjectProperty	-	SoundBase	-	-
+PROP	InfoWindowHUD	TaskEndNamePrefix	StrProperty	-	-	-	-
+PROP	InfoWindowHUD	TaskInfoSound	ObjectProperty	-	SoundBase	-	-
+PROP	InfoWindowHUD	TaskInfoNamePrefix	StrProperty	-	-	-	-
+PROP	PlayerHUDUI	IncarnateTipsTextName	NameProperty	-	-	-	-
+PROP	PlayerHUDUI	IncarnateSkillScrollBoxName	NameProperty	-	-	-	-
+PROP	PlayerHUDUI	StructZoneQuantityTitle	StrProperty	0x7a0	-	-	-
+PROP	PlayerHUDUI	StructZoneTitle	StrProperty	0x790	-	-	-
+PROP	PlayerHUDUI	DevouredTimeIconName	NameProperty	0x6e8	-	-	-
+PROP	PlayerHUDUI	DevouredTimeLabelName	NameProperty	0x6e0	-	-	-
+PROP	PlayerHUDUI	RidingMonsterPanelName	NameProperty	0x6d8	-	-	-
+PROP	PlayerHUDUI	DinoSizeandTameComma	StrProperty	0x530	-	-	-
+PROP	TechnicItemButton	BoolBtn	BoolProperty	-	-	-	-
+PROP	TechnicItemButton	IndexBtnID	IntProperty	-	-	-	-
+PROP	TechnicListItem	TechnicSubRewardWidgetUI	ClassProperty	-	UI_Widget	-	-
+PROP	TechnicListItem	TechnicSubUnLockableWidgetUI	ClassProperty	-	UI_Widget	-	-
+PROP	UI_HostSession	TestMapsItemArr	ArrayProperty	0x540	-	StructProperty	MapsItem
+PROP	UI_HostSession	MapsItemArr	ArrayProperty	0x530	-	StructProperty	MapsItem
+PROP	UI_ListSessions	RegionIDArr	ArrayProperty	-	-	StructProperty	-
+PROP	UI_ListSessions	LockDLCMapIcon	StructProperty	0x530	SlateBrush	-	-
+PROP	UI_SpawnPoint	CurrentLocationWidthSize	FloatProperty	-	-	-	-
+PROP	PrimalWorldSettings	PreventItemClasses	ArrayProperty	0xbe0	-	ClassProperty	PrimalItem
+PROP	ShooterGameMode	DropItemAllPlayerSavedItems	ArrayProperty	0x1f78	-	StructProperty	DropItemPlayerSavedItems
+PROP	ShooterGameMode	BabyImprintingStatScaleMultiplier	FloatProperty	0x1ee0	-	-	-
+PROP	ShooterGameMode	ItemWeightScale	FloatProperty	0x8c4	-	-	-
+PROP	ShooterGameMode	StructureAcidRainDamageMultiplier	FloatProperty	0x8a8	-	-	-
+PROP	ShooterGameState	StructureRestrictionQuantityMultiplier	FloatProperty	0x53c	-	-	-
+PROP	ShooterWeapon	bUseBPWeaponDealDamage	BoolProperty	-	-	-	-
+PROP	ShooterProjectile	HitKeyPointAddValue	FloatProperty	-	-	-	-
+PROP	ShooterProjectile	ActorSpawnAfterDestroyed	ClassProperty	-	Actor	-	-
+PROP	ShooterProjectile	bUsingSpawnDino	BoolProperty	-	-	-	-
+PROP	ShooterProjectile	bUsingSpawnActor	BoolProperty	-	-	-	-
+PROP	ShooterProjectile	SpawnProjectileAngleOffset	FloatProperty	-	-	-	-
+PROP	ShooterProjectile	bUsingSpawnProjectile	BoolProperty	-	-	-	-
+PROP	PrimalWeaponStaves	bIsCameraForwardForbidden	BoolProperty	-	-	-	-
+PROP	PrimalDinoAIController	bNotifyBPTargetSet	BoolProperty	-	-	-	-
+PROP	PrimalDinoAIController	bDisableForceFlee	BoolProperty	-	-	-	-
+PROP	PrimalDinoAIController	Target	WeakObjectProperty	0x634	Actor	-	-
+PROP	ItemTipsInfo	ShowTipPanelHideBPScrollBoxHeigth	FloatProperty	-	-	-	-
+PROP	ItemTipsInfo	ShowTipPanelWidth	FloatProperty	-	-	-	-
+PROP	PrimalItemDNLToolTipWidget	ProhibitTxtStr	StrProperty	0x288	-	-	-
+FUNC	APrimalStructureAltar	NetUpdateNextAllowActiveTime	0x24cc0
+FPARM	APrimalStructureAltar	NetUpdateNextAllowActiveTime	fNextAllowActiveTime	FloatProperty	-	0x1040000280	-	-
+FUNC	DnlDinoCharacterGiantBufo	MultiCastSuccessfulAttack	0x24cc0
+FUNC	DnlDinoCharacterGiantBufo	ServerRequestExpel	0x220cc0
+FUNC	DnlDinoCharacterKasha	EnteredNewPhysicsVolume	0x20401
+FPARM	DnlDinoCharacterKasha	EnteredNewPhysicsVolume	NewVolume	ObjectProperty	PhysicsVolume	0x1040000280	-	-
+FUNC	DnlDinoCharacterKasha	MulticastBlinkTeleportEnd	0x824cc0
+FPARM	DnlDinoCharacterKasha	MulticastBlinkTeleportEnd	Rotation	StructProperty	Rotator	0x80	-	-
+FPARM	DnlDinoCharacterKasha	MulticastBlinkTeleportEnd	Location	StructProperty	Vector	0x80	-	-
+FUNC	DnlDinoCharacterKasha	MulticastTamedKasha	0x24cc0
+FPARM	DnlDinoCharacterKasha	MulticastTamedKasha	CharacterTamer	ObjectProperty	PrimalCharacter	0x1040000280	-	-
+FUNC	DnlDinoCharacterKasha	OnKashaTamed	0x20401
+FPARM	DnlDinoCharacterKasha	OnKashaTamed	CharacterTamer	ObjectProperty	PrimalCharacter	0x1040000280	-	-
+FUNC	DnlDinoCharacterKasha	OnRep_CurrentVisibilityData	0x20401
+FUNC	DnlDinoCharacterKasha	RiderChangedClient	0x20400
+FPARM	DnlDinoCharacterKasha	RiderChangedClient	NewRider	ObjectProperty	PrimalCharacter	0x1040000280	-	-
+FUNC	DnlDinoCharacterKasha	RiderChangedServer	0x20400
+FPARM	DnlDinoCharacterKasha	RiderChangedServer	NewRider	ObjectProperty	PrimalCharacter	0x1040000280	-	-
+FUNC	DnlDinoCharacterKasha	ServerSetVisibility	0x220cc0
+FPARM	DnlDinoCharacterKasha	ServerSetVisibility	bNewVisibility	BoolProperty	-	0x80	-	-
+FUNC	DnlDinoCharacterKasha	ServerTameBlink	0xa20cc0
+FPARM	DnlDinoCharacterKasha	ServerTameBlink	Location	StructProperty	Vector	0x80	-	-
+FUNC	DroppedItem	FreezePhysics	0x20401
+FUNC	IncarnateCharacter	ClientToServerCancelIncarState	0x220cc0
+FUNC	IncarnateCharacter	ClientToServerUsingSpecialSkill	0x220cc0
+FPARM	IncarnateCharacter	ClientToServerUsingSpecialSkill	SkillIndex	IntProperty	-	0x1040000280	-	-
+FUNC	MonsterCharacterAttributeWave	NetToClientsPlayDisappearedParticle	0x24cc0
+FUNC	PrimalAreaOfEffect	OnBeginOverlap	0x420401
+FPARM	PrimalAreaOfEffect	OnBeginOverlap	SweepResult	StructProperty	HitResult	0x8000182	-	-
+FPARM	PrimalAreaOfEffect	OnBeginOverlap	bFromSweep	BoolProperty	-	0x80	-	-
+FPARM	PrimalAreaOfEffect	OnBeginOverlap	OtherBodyIndex	IntProperty	-	0x1040000280	-	-
+FPARM	PrimalAreaOfEffect	OnBeginOverlap	OtherComp	ObjectProperty	PrimitiveComponent	0x1044080280	-	-
+FPARM	PrimalAreaOfEffect	OnBeginOverlap	Other	ObjectProperty	Actor	0x1040000280	-	-
+FUNC	PrimalAreaOfEffect	OnEndOverlap	0x20401
+FPARM	PrimalAreaOfEffect	OnEndOverlap	OtherBodyIndex	IntProperty	-	0x1040000280	-	-
+FPARM	PrimalAreaOfEffect	OnEndOverlap	OtherComp	ObjectProperty	PrimitiveComponent	0x1044080280	-	-
+FPARM	PrimalAreaOfEffect	OnEndOverlap	OtherActor	ObjectProperty	Actor	0x1040000280	-	-
+FUNC	PrimalBuff	BPCanBeCarried	0xc020800
+FPARM	PrimalBuff	BPCanBeCarried	ReturnValue	BoolProperty	-	0x580	-	-
+FPARM	PrimalBuff	BPCanBeCarried	ByCarrier	ObjectProperty	PrimalCharacter	0x1040000280	-	-
+FUNC	PrimalBuff	BPCharacterDetach	0xc020800
+FUNC	PrimalBuff	NetSetBuffRelativeScale	0x824cc0
+FPARM	PrimalBuff	NetSetBuffRelativeScale	tmpScale	StructProperty	Vector	0x80	-	-
+FUNC	PrimalCharacter	BPCameraBaseOrientation	0xc820800
+FPARM	PrimalCharacter	BPCameraBaseOrientation	ReturnValue	StructProperty	Rotator	0x580	-	-
+FPARM	PrimalCharacter	BPCameraBaseOrientation	viewingCharacter	ObjectProperty	PrimalCharacter	0x1040000280	-	-
+FUNC	PrimalCharacter	BPCameraRotationFinal	0xcc20800
+FPARM	PrimalCharacter	BPCameraRotationFinal	ReturnValue	StructProperty	Rotator	0x580	-	-
+FPARM	PrimalCharacter	BPCameraRotationFinal	InCurrentFinalRot	StructProperty	Rotator	0x8000182	-	-
+FPARM	PrimalCharacter	BPCameraRotationFinal	viewingCharacter	ObjectProperty	PrimalCharacter	0x1040000280	-	-
+FUNC	PrimalCharacter	BPCharacterDetach	0xc020800
+FUNC	PrimalCharacter	BPGetFPVViewLocation	0xc820800
+FPARM	PrimalCharacter	BPGetFPVViewLocation	ReturnValue	StructProperty	Vector	0x580	-	-
+FPARM	PrimalCharacter	BPGetFPVViewLocation	viewingCharacter	ObjectProperty	PrimalCharacter	0x1040000280	-	-
+FUNC	PrimalCharacter	BPOnMovementModeChangedNotify	0xc020800
+FPARM	PrimalCharacter	BPOnMovementModeChangedNotify	PreviousCustomMode	ByteProperty	-	0x1040000280	-	-
+FPARM	PrimalCharacter	BPOnMovementModeChangedNotify	PrevMovementMode	ByteProperty	EMovementMode	0x1040000280	-	-
+FUNC	PrimalCharacter	BPOverrideCharacterNewFallVelocity	0xcc20800
+FPARM	PrimalCharacter	BPOverrideCharacterNewFallVelocity	ReturnValue	StructProperty	Vector	0x580	-	-
+FPARM	PrimalCharacter	BPOverrideCharacterNewFallVelocity	DeltaTime	FloatProperty	-	0x1040000280	-	-
+FPARM	PrimalCharacter	BPOverrideCharacterNewFallVelocity	Gravity	StructProperty	Vector	0x8000182	-	-
+FPARM	PrimalCharacter	BPOverrideCharacterNewFallVelocity	InitialVelocity	StructProperty	Vector	0x8000182	-	-
+FUNC	PrimalCharacter	BPOverrideFPVViewLocation	0xc020800
+FPARM	PrimalCharacter	BPOverrideFPVViewLocation	ReturnValue	BoolProperty	-	0x580	-	-
+FPARM	PrimalCharacter	BPOverrideFPVViewLocation	viewingCharacter	ObjectProperty	PrimalCharacter	0x1040000280	-	-
+FUNC	PrimalCharacter	BP_GetMaxSpeedModifier	0x14020401
+FPARM	PrimalCharacter	BP_GetMaxSpeedModifier	ReturnValue	FloatProperty	-	0x1040000780	-	-
+FUNC	PrimalCharacter	CharacterIsCarriedAsPassenger	0x54020401
+FPARM	PrimalCharacter	CharacterIsCarriedAsPassenger	ReturnValue	BoolProperty	-	0x580	-	-
+FUNC	PrimalCharacter	DoCharacterDetachment	0x4020400
+FPARM	PrimalCharacter	DoCharacterDetachment	BuffToIgnore	ObjectProperty	PrimalBuff	0x1040000280	-	-
+FPARM	PrimalCharacter	DoCharacterDetachment	bIncludeCarrying	BoolProperty	-	0x80	-	-
+FPARM	PrimalCharacter	DoCharacterDetachment	bIncludeRiding	BoolProperty	-	0x80	-	-
+FUNC	PrimalCharacter	GetRole	0x4020401
+FPARM	PrimalCharacter	GetRole	ReturnValue	ByteProperty	ENetRole	0x1040000780	-	-
+FUNC	PrimalCharacter	IsInStatusState	0x54020401
+FPARM	PrimalCharacter	IsInStatusState	ReturnValue	BoolProperty	-	0x580	-	-
+FPARM	PrimalCharacter	IsInStatusState	StatusStateType	ByteProperty	EPrimalCharacterStatusState	0x1040000280	-	-
+FUNC	PrimalCharacter	IsPrimalCharFriendly	0x4020400
+FPARM	PrimalCharacter	IsPrimalCharFriendly	ReturnValue	BoolProperty	-	0x580	-	-
+FPARM	PrimalCharacter	IsPrimalCharFriendly	primalChar	ObjectProperty	PrimalCharacter	0x1040000280	-	-
+FUNC	PrimalCharacter	MulticastSkill_FireProjectile	0x824cc0
+FPARM	PrimalCharacter	MulticastSkill_FireProjectile	ShootDir	StructProperty	Vector_NetQuantizeNormal	0x80	-	-
+FPARM	PrimalCharacter	MulticastSkill_FireProjectile	StartFireLoc	StructProperty	Vector	0x80	-	-
+FPARM	PrimalCharacter	MulticastSkill_FireProjectile	SkillIndex	IntProperty	-	0x1040000280	-	-
+FUNC	PrimalCharacter	ServerSkill_AddBuff	0x220cc0
+FPARM	PrimalCharacter	ServerSkill_AddBuff	AttackType	IntProperty	-	0x1040000280	-	-
+FPARM	PrimalCharacter	ServerSkill_AddBuff	SectorAngle	FloatProperty	-	0x1040000280	-	-
+FPARM	PrimalCharacter	ServerSkill_AddBuff	Radius	FloatProperty	-	0x1040000280	-	-
+FPARM	PrimalCharacter	ServerSkill_AddBuff	bSectorRangeAttack	BoolProperty	-	0x80	-	-
+FPARM	PrimalCharacter	ServerSkill_AddBuff	SkillIndex	IntProperty	-	0x1040000280	-	-
+FUNC	PrimalCharacter	ServerSkill_FireProjectile	0xa20cc0
+FPARM	PrimalCharacter	ServerSkill_FireProjectile	ShootDir	StructProperty	Vector_NetQuantizeNormal	0x80	-	-
+FPARM	PrimalCharacter	ServerSkill_FireProjectile	StartFireLoc	StructProperty	Vector	0x80	-	-
+FPARM	PrimalCharacter	ServerSkill_FireProjectile	SkillIndex	IntProperty	-	0x1040000280	-	-
+FUNC	PrimalCharacter	SpawnStatusStatePsy	0x24cc0
+FPARM	PrimalCharacter	SpawnStatusStatePsy	bSpawn	BoolProperty	-	0x80	-	-
+FPARM	PrimalCharacter	SpawnStatusStatePsy	valueType	ByteProperty	EPrimalCharacterStatusState	0x1040000280	-	-
+FUNC	PrimalCharacterStatusComponent	GetLevelUpPoints	0x14020401
+FPARM	PrimalCharacterStatusComponent	GetLevelUpPoints	ReturnValue	IntProperty	-	0x1040000780	-	-
+FPARM	PrimalCharacterStatusComponent	GetLevelUpPoints	bTamedPoints	BoolProperty	-	0x80	-	-
+FPARM	PrimalCharacterStatusComponent	GetLevelUpPoints	valueType	ByteProperty	EPrimalCharacterStatusValue	0x1040000280	-	-
+FUNC	PrimalCharacterStatusComponent	RescaleAllStats	0x4020401
+FUNC	PrimalCharacterStatusComponent	RescaleMaxStat	0x4020401
+FPARM	PrimalCharacterStatusComponent	RescaleMaxStat	bIsPercentOfTrueValue	BoolProperty	-	0x80	-	-
+FPARM	PrimalCharacterStatusComponent	RescaleMaxStat	TargetValue	FloatProperty	-	0x1040000280	-	-
+FPARM	PrimalCharacterStatusComponent	RescaleMaxStat	LevelUpValueType	ByteProperty	EPrimalCharacterStatusValue	0x1040000280	-	-
+FUNC	PrimalCharacterStatusComponent	SetLevelUpPoints	0x4020401
+FPARM	PrimalCharacterStatusComponent	SetLevelUpPoints	newPoints	IntProperty	-	0x1040000280	-	-
+FPARM	PrimalCharacterStatusComponent	SetLevelUpPoints	bTamedPoints	BoolProperty	-	0x80	-	-
+FPARM	PrimalCharacterStatusComponent	SetLevelUpPoints	valueType	ByteProperty	EPrimalCharacterStatusValue	0x1040000280	-	-
+FUNC	PrimalDinoAIController	BPNotifyTargetSet	0xc020800
+FUNC	PrimalDinoAIController	BPOnFleeEvent	0xc020800
+FUNC	PrimalDinoCharacter	AddPassenger	0x4020401
+FPARM	PrimalDinoCharacter	AddPassenger	ReturnValue	BoolProperty	-	0x580	-	-
+FPARM	PrimalDinoCharacter	AddPassenger	bAllowFlyersAndWaterDinos	BoolProperty	-	0x80	-	-
+FPARM	PrimalDinoCharacter	AddPassenger	bForcePassenger	BoolProperty	-	0x80	-	-
+FPARM	PrimalDinoCharacter	AddPassenger	PassengerSeatIndex	IntProperty	-	0x1040000280	-	-
+FPARM	PrimalDinoCharacter	AddPassenger	aCharacter	ObjectProperty	PrimalCharacter	0x1040000280	-	-
+FUNC	PrimalDinoCharacter	AllowCarryCharacter	0x4020400
+FPARM	PrimalDinoCharacter	AllowCarryCharacter	ReturnValue	BoolProperty	-	0x580	-	-
+FPARM	PrimalDinoCharacter	AllowCarryCharacter	CanCarryPawn	ObjectProperty	PrimalCharacter	0x1040000280	-	-
+FUNC	PrimalDinoCharacter	BPAllowCarryCharacter	0xc020800
+FPARM	PrimalDinoCharacter	BPAllowCarryCharacter	ReturnValue	BoolProperty	-	0x580	-	-
+FPARM	PrimalDinoCharacter	BPAllowCarryCharacter	checkCharacter	ObjectProperty	PrimalCharacter	0x1040000280	-	-
+FUNC	PrimalDinoCharacter	BPCanDragCharacter	0xc020800
+FPARM	PrimalDinoCharacter	BPCanDragCharacter	ReturnValue	BoolProperty	-	0x580	-	-
+FPARM	PrimalDinoCharacter	BPCanDragCharacter	Character	ObjectProperty	PrimalCharacter	0x1040000280	-	-
+FUNC	PrimalDinoCharacter	BPCanTakePassenger	0xc020800
+FPARM	PrimalDinoCharacter	BPCanTakePassenger	ReturnValue	BoolProperty	-	0x580	-	-
+FPARM	PrimalDinoCharacter	BPCanTakePassenger	bAllowFlyersAndWaterDinos	BoolProperty	-	0x80	-	-
+FPARM	PrimalDinoCharacter	BPCanTakePassenger	bForcePassenger	BoolProperty	-	0x80	-	-
+FPARM	PrimalDinoCharacter	BPCanTakePassenger	PassengerSeatIndex	IntProperty	-	0x1040000280	-	-
+FPARM	PrimalDinoCharacter	BPCanTakePassenger	Character	ObjectProperty	PrimalCharacter	0x1040000280	-	-
+FUNC	PrimalDinoCharacter	BPDidClearCarriedCharacter	0xc020800
+FPARM	PrimalDinoCharacter	BPDidClearCarriedCharacter	PreviousCarriedCharacter	ObjectProperty	PrimalCharacter	0x1040000280	-	-
+FUNC	PrimalDinoCharacter	BPDidSetCarriedCharacter	0xc020800
+FPARM	PrimalDinoCharacter	BPDidSetCarriedCharacter	PreviousCarriedCharacter	ObjectProperty	PrimalCharacter	0x1040000280	-	-
+FUNC	PrimalDinoCharacter	BPGetDragSocketDinoName	0xc020800
+FPARM	PrimalDinoCharacter	BPGetDragSocketDinoName	ReturnValue	NameProperty	-	0x1040000780	-	-
+FPARM	PrimalDinoCharacter	BPGetDragSocketDinoName	aGrabbedDino	ObjectProperty	PrimalDinoCharacter	0x1040000280	-	-
+FUNC	PrimalDinoCharacter	BPNotifyAddPassenger	0xc020800
+FPARM	PrimalDinoCharacter	BPNotifyAddPassenger	SeatIndex	IntProperty	-	0x1040000280	-	-
+FPARM	PrimalDinoCharacter	BPNotifyAddPassenger	PassengerChar	ObjectProperty	PrimalCharacter	0x1040000280	-	-
+FUNC	PrimalDinoCharacter	BPNotifyClearPassenger	0xc020800
+FPARM	PrimalDinoCharacter	BPNotifyClearPassenger	SeatIndex	IntProperty	-	0x1040000280	-	-
+FPARM	PrimalDinoCharacter	BPNotifyClearPassenger	PassengerChar	ObjectProperty	PrimalCharacter	0x1040000280	-	-
+FUNC	PrimalDinoCharacter	BPNotifyIfPassengerLaunchShoulderMount	0xc020800
+FPARM	PrimalDinoCharacter	BPNotifyIfPassengerLaunchShoulderMount	launchedCharacter	ObjectProperty	PrimalCharacter	0x1040000280	-	-
+FUNC	PrimalDinoCharacter	BPResetCurrentAttackIndex	0x4020401
+FUNC	PrimalDinoCharacter	BP_OnPostNetReplication	0xc820800
+FPARM	PrimalDinoCharacter	BP_OnPostNetReplication	ReplicatedRot	StructProperty	Rotator	0x80	-	-
+FPARM	PrimalDinoCharacter	BP_OnPostNetReplication	ReplicatedLoc	StructProperty	Vector	0x80	-	-
+FUNC	PrimalDinoCharacter	BP_OnRiderChangeWeapons	0xc020800
+FPARM	PrimalDinoCharacter	BP_OnRiderChangeWeapons	newWeapon	ObjectProperty	PrimalItem	0x1040000280	-	-
+FPARM	PrimalDinoCharacter	BP_OnRiderChangeWeapons	theRider	ObjectProperty	ShooterCharacter	0x1040000280	-	-
+FUNC	PrimalDinoCharacter	BP_PreventCarrying	0xc020800
+FPARM	PrimalDinoCharacter	BP_PreventCarrying	ReturnValue	BoolProperty	-	0x580	-	-
+FUNC	PrimalDinoCharacter	BlueprintAfterJumpPressed	0xc020800
+FUNC	PrimalDinoCharacter	CanTakePassenger	0x4020401
+FPARM	PrimalDinoCharacter	CanTakePassenger	ReturnValue	BoolProperty	-	0x580	-	-
+FPARM	PrimalDinoCharacter	CanTakePassenger	bAllowFlyersAndWaterDinos	BoolProperty	-	0x80	-	-
+FPARM	PrimalDinoCharacter	CanTakePassenger	bForcePassenger	BoolProperty	-	0x80	-	-
+FPARM	PrimalDinoCharacter	CanTakePassenger	PassengerSeatIndex	IntProperty	-	0x1040000280	-	-
+FPARM	PrimalDinoCharacter	CanTakePassenger	aCharacter	ObjectProperty	PrimalCharacter	0x1040000280	-	-
+FUNC	PrimalDinoCharacter	CarryCharacter	0x4020405
+FPARM	PrimalDinoCharacter	CarryCharacter	ReturnValue	BoolProperty	-	0x580	-	-
+FPARM	PrimalDinoCharacter	CarryCharacter	byPassCanCarryCheck	BoolProperty	-	0x80	-	-
+FPARM	PrimalDinoCharacter	CarryCharacter	aRider	ObjectProperty	PrimalCharacter	0x1040000280	-	-
+FUNC	PrimalDinoCharacter	ClearCarriedCharacter	0x4020401
+FPARM	PrimalDinoCharacter	ClearCarriedCharacter	bCancelAnyCarryBuffs	BoolProperty	-	0x80	-	-
+FPARM	PrimalDinoCharacter	ClearCarriedCharacter	fromCarriedCharacter	BoolProperty	-	0x80	-	-
+FUNC	PrimalDinoCharacter	ClearPassengers	0x4020401
+FUNC	PrimalDinoCharacter	ForceWakeUpSleepingStatusMonster	0x4020401
+FUNC	PrimalDinoCharacter	GetActorCenterTraceLocation	0x14820400
+FPARM	PrimalDinoCharacter	GetActorCenterTraceLocation	ReturnValue	StructProperty	Vector	0x580	-	-
+FUNC	PrimalDinoCharacter	GetDinoEntryIcon	0x14020401
+FPARM	PrimalDinoCharacter	GetDinoEntryIcon	ReturnValue	ObjectProperty	Texture	0x1040000780	-	-
+FUNC	PrimalDinoCharacter	GetNumAvailablePassengerSeats	0x14020401
+FPARM	PrimalDinoCharacter	GetNumAvailablePassengerSeats	ReturnValue	IntProperty	-	0x1040000780	-	-
+FPARM	PrimalDinoCharacter	GetNumAvailablePassengerSeats	bOnlyManualPassengerSeats	BoolProperty	-	0x80	-	-
+FUNC	PrimalDinoCharacter	GetNumPassengerSeats	0x4020401
+FPARM	PrimalDinoCharacter	GetNumPassengerSeats	ReturnValue	IntProperty	-	0x1040000780	-	-
+FPARM	PrimalDinoCharacter	GetNumPassengerSeats	bOnlyManualPassengerSeats	BoolProperty	-	0x80	-	-
+FUNC	PrimalDinoCharacter	GetPassengerPerSeat	0x14020401
+FPARM	PrimalDinoCharacter	GetPassengerPerSeat	ReturnValue	ObjectProperty	PrimalCharacter	0x1040000780	-	-
+FPARM	PrimalDinoCharacter	GetPassengerPerSeat	SeatIndex	IntProperty	-	0x1040000280	-	-
+FUNC	PrimalDinoCharacter	GetPassengers	0x4020401
+FPARM	PrimalDinoCharacter	GetPassengers	ReturnValue	ArrayProperty	-	0x780	ObjectProperty	PrimalCharacter
+FUNC	PrimalDinoCharacter	GetPassengersAndSeatIndexes	0x4420401
+FPARM	PrimalDinoCharacter	GetPassengersAndSeatIndexes	Indexes	ArrayProperty	-	0x380	IntProperty	-
+FPARM	PrimalDinoCharacter	GetPassengersAndSeatIndexes	Passengers	ArrayProperty	-	0x380	ObjectProperty	PrimalCharacter
+FUNC	PrimalDinoCharacter	GetSeatIndexForPassenger	0x4020401
+FPARM	PrimalDinoCharacter	GetSeatIndexForPassenger	ReturnValue	IntProperty	-	0x1040000780	-	-
+FPARM	PrimalDinoCharacter	GetSeatIndexForPassenger	PassengerChar	ObjectProperty	PrimalCharacter	0x1040000280	-	-
+FUNC	PrimalDinoCharacter	IsPassengerSeatAvailable	0x14020401
+FPARM	PrimalDinoCharacter	IsPassengerSeatAvailable	ReturnValue	BoolProperty	-	0x580	-	-
+FPARM	PrimalDinoCharacter	IsPassengerSeatAvailable	PassengerSeatIndex	IntProperty	-	0x1040000280	-	-
+FUNC	PrimalDinoCharacter	RemovePassenger	0x4020401
+FPARM	PrimalDinoCharacter	RemovePassenger	bFromPlayerController	BoolProperty	-	0x80	-	-
+FPARM	PrimalDinoCharacter	RemovePassenger	bFromCharacter	BoolProperty	-	0x80	-	-
+FPARM	PrimalDinoCharacter	RemovePassenger	aCharacter	ObjectProperty	PrimalCharacter	0x1040000280	-	-
+FUNC	PrimalDinoCharacter	ServerToClientsSetWeakPointVisibility	0x24cc0
+FPARM	PrimalDinoCharacter	ServerToClientsSetWeakPointVisibility	bIsVisible	BoolProperty	-	0x80	-	-
+FUNC	PrimalDinoCharacter	StartSurfaceCameraForPassenger	0x4020401
+FPARM	PrimalDinoCharacter	StartSurfaceCameraForPassenger	bInvertTurnInput	BoolProperty	-	0x80	-	-
+FPARM	PrimalDinoCharacter	StartSurfaceCameraForPassenger	roll	FloatProperty	-	0x1040000280	-	-
+FPARM	PrimalDinoCharacter	StartSurfaceCameraForPassenger	pitch	FloatProperty	-	0x1040000280	-	-
+FPARM	PrimalDinoCharacter	StartSurfaceCameraForPassenger	yaw	FloatProperty	-	0x1040000280	-	-
+FPARM	PrimalDinoCharacter	StartSurfaceCameraForPassenger	Passenger	ObjectProperty	ShooterCharacter	0x1040000280	-	-
+FUNC	PrimalDinoCharacter	StartSurfaceCameraForPassengers	0x4020401
+FPARM	PrimalDinoCharacter	StartSurfaceCameraForPassengers	roll	FloatProperty	-	0x1040000280	-	-
+FPARM	PrimalDinoCharacter	StartSurfaceCameraForPassengers	pitch	FloatProperty	-	0x1040000280	-	-
+FPARM	PrimalDinoCharacter	StartSurfaceCameraForPassengers	yaw	FloatProperty	-	0x1040000280	-	-
+FUNC	PrimalGameData	CastToPrimalGameData	0x4020401
+FPARM	PrimalGameData	CastToPrimalGameData	ReturnValue	ObjectProperty	PrimalGameData	0x1040000780	-	-
+FUNC	PrimalItem	CreateFromBytes	0x4422401
+FPARM	PrimalItem	CreateFromBytes	ReturnValue	ObjectProperty	PrimalItem	0x1040000780	-	-
+FPARM	PrimalItem	CreateFromBytes	Bytes	ArrayProperty	-	0x8000382	ByteProperty	-
+FUNC	PrimalItem	GetCustomItemData	0x4420401
+FPARM	PrimalItem	GetCustomItemData	ReturnValue	BoolProperty	-	0x580	-	-
+FPARM	PrimalItem	GetCustomItemData	OutData	StructProperty	CustomItemData	0x180	-	-
+FPARM	PrimalItem	GetCustomItemData	CustomDataName	NameProperty	-	0x1040000280	-	-
+FUNC	PrimalItem	GetItemBytes	0x4420401
+FPARM	PrimalItem	GetItemBytes	Bytes	ArrayProperty	-	0x380	ByteProperty	-
+FUNC	PrimalItem	HasCustomItemData	0x14020401
+FPARM	PrimalItem	HasCustomItemData	ReturnValue	BoolProperty	-	0x580	-	-
+FPARM	PrimalItem	HasCustomItemData	CustomDataName	NameProperty	-	0x1040000280	-	-
+FUNC	PrimalItem	RemoveCustomItemData	0x4020401
+FPARM	PrimalItem	RemoveCustomItemData	CustomDataName	NameProperty	-	0x1040000280	-	-
+FUNC	PrimalItem	SetCustomItemData	0x4420401
+FPARM	PrimalItem	SetCustomItemData	InData	StructProperty	CustomItemData	0x8000182	-	-
+FUNC	PrimalStructureItemContainer	MusicStart	0x24cc0
+FPARM	PrimalStructureItemContainer	MusicStart	bnStart	BoolProperty	-	0x80	-	-
+FUNC	PrimalStructureItemContainerClip	NetSetContainerEnoughAmmoPsy	0x24cc0
+FPARM	PrimalStructureItemContainerClip	NetSetContainerEnoughAmmoPsy	bActive	BoolProperty	-	0x80	-	-
+FUNC	PrimalStructureItemContainerClip	NetSetShowRangePsy	0x24cc0
+FPARM	PrimalStructureItemContainerClip	NetSetShowRangePsy	bActive	BoolProperty	-	0x80	-	-
+FUNC	PrimalStructureMagicCircle	NetSetMagicCircleHornEffect	0x24cc0
+FPARM	PrimalStructureMagicCircle	NetSetMagicCircleHornEffect	HornIndex	IntProperty	-	0x1040000280	-	-
+FUNC	PrimalStructureMagicCircle	NetSetScaleSize	0x24cc0
+FPARM	PrimalStructureMagicCircle	NetSetScaleSize	FinalSize	FloatProperty	-	0x1040000280	-	-
+FUNC	PrimalStructureMagicCircle	OnEndInnerOverlap	0x20401
+FPARM	PrimalStructureMagicCircle	OnEndInnerOverlap	OtherBodyIndex	IntProperty	-	0x1040000280	-	-
+FPARM	PrimalStructureMagicCircle	OnEndInnerOverlap	OtherComp	ObjectProperty	PrimitiveComponent	0x1044080280	-	-
+FPARM	PrimalStructureMagicCircle	OnEndInnerOverlap	OtherActor	ObjectProperty	Actor	0x1040000280	-	-
+FUNC	PrimalStructureMagicCircle	OnEndOverlap	0x20401
+FPARM	PrimalStructureMagicCircle	OnEndOverlap	OtherBodyIndex	IntProperty	-	0x1040000280	-	-
+FPARM	PrimalStructureMagicCircle	OnEndOverlap	OtherComp	ObjectProperty	PrimitiveComponent	0x1044080280	-	-
+FPARM	PrimalStructureMagicCircle	OnEndOverlap	OtherActor	ObjectProperty	Actor	0x1040000280	-	-
+FUNC	PrimalStructurePrayRainAltar	NetUpdateNextAllowActiveTime	0x24cc0
+FPARM	PrimalStructurePrayRainAltar	NetUpdateNextAllowActiveTime	fNextAllowActiveTime	FloatProperty	-	0x1040000280	-	-
+FUNC	PrimalStructure_ForgingTable	OnRep_ForgingState	0x20401
+FUNC	PrimalStructure_ForgingTable	OnRep_IsForgingManVisible	0x20401
+FUNC	PrimalUI	AddedToViewport	0xc020800
+FUNC	PrimalWeaponBow	UpdateTPVBowAnimation_new	0x80401
+FUNC	ShooterCharacter	GetAdditiveStandingAnimNonAdditive	0x14020401
+FPARM	ShooterCharacter	GetAdditiveStandingAnimNonAdditive	ReturnValue	BoolProperty	-	0x580	-	-
+FUNC	ShooterCharacter	NotifyEnterStructureVolume	0x1020cc0
+FPARM	ShooterCharacter	NotifyEnterStructureVolume	bEnter	BoolProperty	-	0x80	-	-
+FPARM	ShooterCharacter	NotifyEnterStructureVolume	pStructureVolume	ObjectProperty	StructureRestrictionVolume	0x1040000280	-	-
+FUNC	ShooterCharacter	OnRep_NotifyMagicHidden	0x20401
+FUNC	ShooterCharacter	ServerChangeMagicCircle	0x220cc0
+FPARM	ShooterCharacter	ServerChangeMagicCircle	MagicCircle	ObjectProperty	PrimalStructureMagicCircle	0x1040000280	-	-
+FUNC	ShooterCharacter	ServerStartSurfaceCameraForPassenger	0x220cc0
+FPARM	ShooterCharacter	ServerStartSurfaceCameraForPassenger	bShouldInvertInput	BoolProperty	-	0x80	-	-
+FPARM	ShooterCharacter	ServerStartSurfaceCameraForPassenger	roll	FloatProperty	-	0x1040000280	-	-
+FPARM	ShooterCharacter	ServerStartSurfaceCameraForPassenger	pitch	FloatProperty	-	0x1040000280	-	-
+FPARM	ShooterCharacter	ServerStartSurfaceCameraForPassenger	yaw	FloatProperty	-	0x1040000280	-	-
+FUNC	ShooterCharacter	StructurePlacementUseAlternateOriginActor	0x14020401
+FPARM	ShooterCharacter	StructurePlacementUseAlternateOriginActor	ReturnValue	ObjectProperty	Actor	0x1040000780	-	-
+FUNC	ShooterCheatManager	AcidRain	0x20601
+FPARM	ShooterCheatManager	AcidRain	open	BoolProperty	-	0x80	-	-
+FUNC	ShooterCheatManager	DetachChar	0x20601
+FUNC	ShooterCheatManager	IsShowLocationPos	0x20601
+FPARM	ShooterCheatManager	IsShowLocationPos	isshow	BoolProperty	-	0x80	-	-
+FUNC	ShooterCheatManager	OutputLocation	0x20601
+FUNC	ShooterCheatManager	ThunderStorm	0x20601
+FPARM	ShooterCheatManager	ThunderStorm	open	BoolProperty	-	0x80	-	-
+FUNC	ShooterCheatManager	UnLockListTechnic	0x20601
+FPARM	ShooterCheatManager	UnLockListTechnic	nIndex	IntProperty	-	0x1040000280	-	-
+FUNC	ShooterGameMode	AreTribesAllied	0x4020401
+FPARM	ShooterGameMode	AreTribesAllied	ReturnValue	BoolProperty	-	0x580	-	-
+FPARM	ShooterGameMode	AreTribesAllied	TribeID2	IntProperty	-	0x1040000280	-	-
+FPARM	ShooterGameMode	AreTribesAllied	TribeID1	IntProperty	-	0x1040000280	-	-
+FUNC	ShooterPlayerController	ClientNotifyAnyString	0x1020cc0
+FPARM	ShooterPlayerController	ClientNotifyAnyString	sAdditionString	StrProperty	-	0x280	-	-
+FPARM	ShooterPlayerController	ClientNotifyAnyString	nNotifyType	IntProperty	-	0x1040000280	-	-
+FUNC	ShooterPlayerController	ClientNotifyDiedDropItem	0x1020cc0
+FPARM	ShooterPlayerController	ClientNotifyDiedDropItem	ItemID	StructProperty	ItemNetID	0x82	-	-
+FPARM	ShooterPlayerController	ClientNotifyDiedDropItem	pPawn	ObjectProperty	Pawn	0x1040000280	-	-
+FUNC	ShooterPlayerController	ClientNotifyPoisonIncrease	0x1020cc0
+FUNC	ShooterPlayerController	ClientReqIncarnationState	0x220cc0
+FPARM	ShooterPlayerController	ClientReqIncarnationState	index	IntProperty	-	0x1040000280	-	-
+FUNC	ShooterPlayerController	ClientShowStructureVolumeInfo	0x1020cc0
+FPARM	ShooterPlayerController	ClientShowStructureVolumeInfo	bRed	BoolProperty	-	0x80	-	-
+FPARM	ShooterPlayerController	ClientShowStructureVolumeInfo	strQuantity	StrProperty	-	0x280	-	-
+FPARM	ShooterPlayerController	ClientShowStructureVolumeInfo	pStructureVolume	ObjectProperty	StructureRestrictionVolume	0x1040000282	-	-
+FUNC	ShooterPlayerController	ClientShowStructureVolumeUI	0x1020cc0
+FPARM	ShooterPlayerController	ClientShowStructureVolumeUI	bShow	BoolProperty	-	0x80	-	-
+FUNC	ShooterPlayerController	ClientStartSurfaceCameraForPassenger	0x1020cc0
+FPARM	ShooterPlayerController	ClientStartSurfaceCameraForPassenger	bInvertTurnInput	BoolProperty	-	0x80	-	-
+FPARM	ShooterPlayerController	ClientStartSurfaceCameraForPassenger	roll	FloatProperty	-	0x1040000280	-	-
+FPARM	ShooterPlayerController	ClientStartSurfaceCameraForPassenger	pitch	FloatProperty	-	0x1040000280	-	-
+FPARM	ShooterPlayerController	ClientStartSurfaceCameraForPassenger	yaw	FloatProperty	-	0x1040000280	-	-
+FUNC	ShooterPlayerController	ClientToCancelIncarnate	0x220cc0
+FUNC	ShooterPlayerController	GetInventoryUISelectedItemLocal	0x4020401
+FPARM	ShooterPlayerController	GetInventoryUISelectedItemLocal	ReturnValue	ObjectProperty	PrimalItem	0x1040000780	-	-
+FUNC	ShooterPlayerController	GetInventoryUISelectedItemRemote	0x4020401
+FPARM	ShooterPlayerController	GetInventoryUISelectedItemRemote	ReturnValue	ObjectProperty	PrimalItem	0x1040000780	-	-
+FUNC	ShooterPlayerController	IsShowLocationPosHud	0x1020cc0
+FPARM	ShooterPlayerController	IsShowLocationPosHud	isshow	BoolProperty	-	0x80	-	-
+FUNC	ShooterPlayerController	ServerOperateBeStaredMonster	0x220cc0
+FPARM	ShooterPlayerController	ServerOperateBeStaredMonster	BeStaredMonster	ObjectProperty	PrimalDinoCharacter	0x1040000280	-	-
+FUNC	ShooterPlayerController	ServerRequestTeleport	0xa20cc0
+FPARM	ShooterPlayerController	ServerRequestTeleport	location	StructProperty	Vector	0x80	-	-
+FPARM	ShooterPlayerController	ServerRequestTeleport	teleportCircle	ObjectProperty	TeleportationCircle	0x1040000280	-	-
+FUNC	ShooterPlayerController	ServerResetLastStaredMonsterTime	0x220cc0
+FUNC	ShooterPlayerController	StartSurfaceCameraForPassenger	0x4020401
+FPARM	ShooterPlayerController	StartSurfaceCameraForPassenger	OnSurfaceTargetRoll	FloatProperty	-	0x1040000280	-	-
+FPARM	ShooterPlayerController	StartSurfaceCameraForPassenger	OnSurfaceTargetPitch	FloatProperty	-	0x1040000280	-	-
+FPARM	ShooterPlayerController	StartSurfaceCameraForPassenger	OnSurfaceTargetYaw	FloatProperty	-	0x1040000280	-	-
+FUNC	ShooterPlayerState	ShowTaskIsShow	0x220cc0
+FPARM	ShooterPlayerState	ShowTaskIsShow	Count	IntProperty	-	0x1040000280	-	-
+FUNC	ShooterWeapon	BPTryFireWeapon	0xc020c00
+FPARM	ShooterWeapon	BPTryFireWeapon	ReturnValue	BoolProperty	-	0x580	-	-
+FUNC	ShooterWeapon	ServerResetToDefaultWeaponTemplate	0x220cc0
+FUNC	ShooterWeaponDetentionSphere	ClientSetCaptured	0x1020cc0
+FPARM	ShooterWeaponDetentionSphere	ClientSetCaptured	bSuccess	BoolProperty	-	0x80	-	-
+FUNC	ShooterWeaponDetentionSphere	DeployFail	0x24cc0
+FUNC	ShooterWeaponDetentionSphere	DeploySuccess	0x24cc0
+FUNC	ShooterWeaponDetentionSphere	DestroyDisappearFX	0x1020cc0
+FUNC	ShooterWeaponDetentionSphere	NetUpdateEffectLocation	0x24cc0
+FPARM	ShooterWeaponDetentionSphere	NetUpdateEffectLocation	bDeleteEffect	BoolProperty	-	0x80	-	-
+FPARM	ShooterWeaponDetentionSphere	NetUpdateEffectLocation	pDino	ObjectProperty	PrimalDinoCharacter	0x1040000280	-	-
+FPARM	ShooterWeaponDetentionSphere	NetUpdateEffectLocation	pPawn	ObjectProperty	PrimalCharacter	0x1040000280	-	-
+FUNC	ShooterWeaponDetentionSphere	PlayDisappearFX	0x24cc0
+FPARM	ShooterWeaponDetentionSphere	PlayDisappearFX	bLooping	BoolProperty	-	0x80	-	-
+FPARM	ShooterWeaponDetentionSphere	PlayDisappearFX	pActor	ObjectProperty	Actor	0x1040000280	-	-
+FUNC	ShooterWeaponDetentionSphere	ServerCloseEffect	0x220cc0
+FUNC	ShooterWeaponDetentionSphere	ServerInitEffect	0x220cc0
+FPARM	ShooterWeaponDetentionSphere	ServerInitEffect	pDino	ObjectProperty	PrimalDinoCharacter	0x1040000280	-	-
+FUNC	ShooterWeaponDetentionSphere	ServerSaveMonster	0x220cc0
+FPARM	ShooterWeaponDetentionSphere	ServerSaveMonster	pDino	ObjectProperty	PrimalDinoCharacter	0x1040000280	-	-
+FUNC	ShooterWeaponDetentionSphere	ShowCapturedMesh	0x24cc0
+FPARM	ShooterWeaponDetentionSphere	ShowCapturedMesh	bShowCaptured	BoolProperty	-	0x80	-	-
+FUNC	ShooterWeapon_Staves	NetSpawnDummyActor	0x24cc0
+FUNC	SnQuestComponent	ShowTaskEndClient	0x1080cc0
+FPARM	SnQuestComponent	ShowTaskEndClient	QuestIndex	IntProperty	-	0x1040000280	-	-
+FUNC	SnQuestComponent	ShowTaskInfoClient	0x1080cc0
+FPARM	SnQuestComponent	ShowTaskInfoClient	QuestIndex	IntProperty	-	0x1040000280	-	-
+FUNC	SnQuestComponent	ShowTaskIsShow	0x220cc0
+FPARM	SnQuestComponent	ShowTaskIsShow	QuestIndex	IntProperty	-	0x1040000280	-	-
+FUNC	SnQuestComponent	ShowTaskIsShowClient	0x1080cc0
+FPARM	SnQuestComponent	ShowTaskIsShowClient	SubQuestIndex	IntProperty	-	0x1040000280	-	-
+FPARM	SnQuestComponent	ShowTaskIsShowClient	MainQuestIndex	IntProperty	-	0x1040000280	-	-
+FUNC	SnQuestComponent	ShowTaskPermanentTxtClient	0x1080cc0
+FUNC	SnQuestComponent	UpdataShowTaskIsShowClient	0x1080cc0
+FPARM	SnQuestComponent	UpdataShowTaskIsShowClient	MainQuestIndex	IntProperty	-	0x1040000280	-	-
+FUNC	SnTriggeredSound	UpdateSoundState	0x20401
+FUNC	TeleportationCircle	ClientHideTeleportPortal	0x1020cc0
+FUNC	TeleportationCircle	ClientShowTeleportPortal	0x1020cc0
+FPARM	TeleportationCircle	ClientShowTeleportPortal	teleportPortals	ArrayProperty	-	0x282	StructProperty	TeleportItem
+FUNC	TeleportationCircle	OnBeginOverlap	0x420401
+FPARM	TeleportationCircle	OnBeginOverlap	SweepResult	StructProperty	HitResult	0x8000182	-	-
+FPARM	TeleportationCircle	OnBeginOverlap	bFromSweep	BoolProperty	-	0x80	-	-
+FPARM	TeleportationCircle	OnBeginOverlap	OtherBodyIndex	IntProperty	-	0x1040000280	-	-
+FPARM	TeleportationCircle	OnBeginOverlap	OtherComp	ObjectProperty	PrimitiveComponent	0x1044080280	-	-
+FPARM	TeleportationCircle	OnBeginOverlap	OtherActor	ObjectProperty	Actor	0x1040000280	-	-
+FUNC	TeleportationCircle	OnEndOverlap	0x20401
+FPARM	TeleportationCircle	OnEndOverlap	OtherBodyIndex	IntProperty	-	0x1040000280	-	-
+FPARM	TeleportationCircle	OnEndOverlap	OtherComp	ObjectProperty	PrimitiveComponent	0x1044080280	-	-
+FPARM	TeleportationCircle	OnEndOverlap	OtherActor	ObjectProperty	Actor	0x1040000280	-	-
+FUNC	VictoryCore	CapsuleOverlapFast	0x4c22401
+FPARM	VictoryCore	CapsuleOverlapFast	ReturnValue	BoolProperty	-	0x580	-	-
+FPARM	VictoryCore	CapsuleOverlapFast	bBlockingOnly	BoolProperty	-	0x40000000080	-	-
+FPARM	VictoryCore	CapsuleOverlapFast	DebugDrawDuration	FloatProperty	-	0x41040000280	-	-
+FPARM	VictoryCore	CapsuleOverlapFast	bDebugDraw	BoolProperty	-	0x40000000080	-	-
+FPARM	VictoryCore	CapsuleOverlapFast	IgnoreActor	ObjectProperty	Actor	0x41040000280	-	-
+FPARM	VictoryCore	CapsuleOverlapFast	bIgnoreSelf	BoolProperty	-	0x40000000080	-	-
+FPARM	VictoryCore	CapsuleOverlapFast	bTraceComplex	BoolProperty	-	0x40000000080	-	-
+FPARM	VictoryCore	CapsuleOverlapFast	CollisionChannel	ByteProperty	ECollisionChannel	0x41040000280	-	-
+FPARM	VictoryCore	CapsuleOverlapFast	HalfHeight	FloatProperty	-	0x1040000280	-	-
+FPARM	VictoryCore	CapsuleOverlapFast	Radius	FloatProperty	-	0x1040000280	-	-
+FPARM	VictoryCore	CapsuleOverlapFast	CapsuleRotation	StructProperty	Rotator	-	-	-
+FPARM	VictoryCore	CapsuleOverlapFast	Origin	StructProperty	Vector	-	-	-
+FPARM	VictoryCore	CapsuleOverlapFast	FirstOverlappedActor	ObjectProperty	Actor	-	-	-
+FPARM	VictoryCore	CapsuleOverlapFast	WorldContextObject	ObjectProperty	Object	-	-	-
+FUNC	VictoryCore	GetAngleBetweenVectors	0x4c22401
+FPARM	VictoryCore	GetAngleBetweenVectors	ReturnValue	FloatProperty	-	0x1040000780	-	-
+FPARM	VictoryCore	GetAngleBetweenVectors	AroundAxis	StructProperty	Vector	0x8000182	-	-
+FPARM	VictoryCore	GetAngleBetweenVectors	VectorB	StructProperty	Vector	0x8000182	-	-
+FPARM	VictoryCore	GetAngleBetweenVectors	VectorA	StructProperty	Vector	0x8000182	-	-
+FUNC	VictoryCore	VTraceSingleBP	0x4c22401
+FPARM	VictoryCore	VTraceSingleBP	ReturnValue	BoolProperty	-	0x580	-	-
+FPARM	VictoryCore	VTraceSingleBP	ActorToIgnore	ObjectProperty	Actor	0x1040000280	-	-
+FPARM	VictoryCore	VTraceSingleBP	bTraceComplex	BoolProperty	-	0x80	-	-
+FPARM	VictoryCore	VTraceSingleBP	TraceTag	NameProperty	-	0x1040000280	-	-
+FPARM	VictoryCore	VTraceSingleBP	CollisionGroups	IntProperty	-	0x1040000280	-	-
+FPARM	VictoryCore	VTraceSingleBP	TraceChannel	ByteProperty	ECollisionChannel	0x1040000280	-	-
+FPARM	VictoryCore	VTraceSingleBP	End	StructProperty	Vector	0x8000182	-	-
+FPARM	VictoryCore	VTraceSingleBP	Start	StructProperty	Vector	0x8000182	-	-
+FPARM	VictoryCore	VTraceSingleBP	OutHit	StructProperty	HitResult	0x180	-	-
+FPARM	VictoryCore	VTraceSingleBP	theWorld	ObjectProperty	World	0x1040000280	-	-
+FUNC	Controller	GetPlayerViewPoint	0x54c20400
+FPARM	Controller	GetPlayerViewPoint	Rotation	StructProperty	Rotator	0x180	-	-
+FPARM	Controller	GetPlayerViewPoint	Location	StructProperty	Vector	0x180	-	-
+FUNC	KismetMathLibrary	ProjectVectorOnToPlane	0x14822401
+FPARM	KismetMathLibrary	ProjectVectorOnToPlane	ReturnValue	StructProperty	Vector	0x580	-	-
+FPARM	KismetMathLibrary	ProjectVectorOnToPlane	PlaneNormal	StructProperty	Vector	0x80	-	-
+FPARM	KismetMathLibrary	ProjectVectorOnToPlane	V	StructProperty	Vector	0x80	-	-
+FUNC	KismetSystemLibrary	K2_SetTimerForNextTickDelegate	0x4022401
+FPARM	KismetSystemLibrary	K2_SetTimerForNextTickDelegate	bLooping	BoolProperty	-	0x80	-	-
+FPARM	KismetSystemLibrary	K2_SetTimerForNextTickDelegate	Delegate	DelegateProperty	-	0x1000000280	-	-
+FREPL	GameplayStatics	BreakHitResult	0x14c22401
+FPARM	GameplayStatics	BreakHitResult	TraceEnd	StructProperty	Vector	0x180	-	-
+FPARM	GameplayStatics	BreakHitResult	TraceStart	StructProperty	Vector	0x180	-	-
+FPARM	GameplayStatics	BreakHitResult	FaceIndex	IntProperty	-	0x1040000380	-	-
+FPARM	GameplayStatics	BreakHitResult	HitItem	IntProperty	-	0x1040000380	-	-
+FPARM	GameplayStatics	BreakHitResult	HitBoneName	NameProperty	-	0x1040000380	-	-
+FPARM	GameplayStatics	BreakHitResult	HitComponent	ObjectProperty	PrimitiveComponent	0x1044080380	-	-
+FPARM	GameplayStatics	BreakHitResult	HitActor	ObjectProperty	Actor	0x1040000380	-	-
+FPARM	GameplayStatics	BreakHitResult	PhysMat	ObjectProperty	PhysicalMaterial	0x1040000380	-	-
+FPARM	GameplayStatics	BreakHitResult	ImpactNormal	StructProperty	Vector	0x180	-	-
+FPARM	GameplayStatics	BreakHitResult	Normal	StructProperty	Vector	0x180	-	-
+FPARM	GameplayStatics	BreakHitResult	ImpactPoint	StructProperty	Vector	0x180	-	-
+FPARM	GameplayStatics	BreakHitResult	Location	StructProperty	Vector	0x180	-	-
+FPARM	GameplayStatics	BreakHitResult	Distance	FloatProperty	-	0x1040000380	-	-
+FPARM	GameplayStatics	BreakHitResult	Time	FloatProperty	-	0x1040000380	-	-
+FPARM	GameplayStatics	BreakHitResult	bInitialOverlap	BoolProperty	-	0x1040000380	-	-
+FPARM	GameplayStatics	BreakHitResult	bBlockingHit	BoolProperty	-	0x1040000380	-	-
+FPARM	GameplayStatics	BreakHitResult	Hit	StructProperty	HitResult	0x8000182	-	-
+PROP	Character	bOverrideNewFallVelocity	BoolProperty	-	-	-	-
+PROP	CharacterMovementComponent	DinoClientPositionErrorToleranceMovingFlying	FloatProperty	-	-	-	-
+PROP	CharacterMovementComponent	DinoClientPositionErrorToleranceStopped	FloatProperty	-	-	-	-
+FUNC	Character	BP_PreventMovementMode	0xc020800
+FPARM	Character	BP_PreventMovementMode	ReturnValue	BoolProperty	-	0x580	-	-
+FPARM	Character	BP_PreventMovementMode	newCustomMode	ByteProperty	-	0x1040000280	-	-
+FPARM	Character	BP_PreventMovementMode	newMovementMode	ByteProperty	EMovementMode	0x1040000280	-	-
+FADD	GameplayStatics	PlaySoundAttached
+FPARM	GameplayStatics	PlaySoundAttached	bCheckListenerDistance	BoolProperty	-	0x41040000280	-	-
+FMETA	GameplayStatics	PlaySoundAttached	CPP_Default_bCheckListenerDistance	true
+FADD	MatineeActor	Play
+FPARM	MatineeActor	Play	OverrideSetPosition	FloatProperty	-	0x1040000280	-	-
+FPARM	MatineeActor	Play	bOverridePositionJump	BoolProperty	-	0x1040000280	-	-
+FMETA	MatineeActor	Play	CPP_Default_OverrideSetPosition	-1.000000
+FMETA	MatineeActor	Play	CPP_Default_bOverridePositionJump	false
+FADD	MatineeActor	SetPosition
+FPARM	MatineeActor	SetPosition	bForceJumpFromBeginningForEvents	BoolProperty	-	0x1040000280	-	-
+FPARM	MatineeActor	SetPosition	bSkipMatineeUpdate	BoolProperty	-	0x1040000280	-	-
+FMETA	MatineeActor	SetPosition	CPP_Default_bForceJumpFromBeginningForEvents	false
+FMETA	MatineeActor	SetPosition	CPP_Default_bSkipMatineeUpdate	false
+FUNC	KismetSystemLibrary	K2_SetTimerForNextTick	0x4022401
+FPARM	KismetSystemLibrary	K2_SetTimerForNextTick	bLooping	BoolProperty	-	0x1040000280	-	-
+FPARM	KismetSystemLibrary	K2_SetTimerForNextTick	FunctionName	StrProperty	-	0x280	-	-
+FPARM	KismetSystemLibrary	K2_SetTimerForNextTick	Object	ObjectProperty	Object	0x1040000280	-	-
+FMETA	KismetSystemLibrary	K2_SetTimerForNextTick	DefaultToSelf	Object

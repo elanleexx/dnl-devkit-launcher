@@ -1,0 +1,18 @@
+{
+	"PluginFileVersion": 3,
+	"Version": 1,
+	"VersionName": "0.1-A1",
+	"FriendlyName": "DNL Reflection Patch",
+	"Description": "Community patch: adds final-version (2019) Dark and Light reflection data to the 2018 DevKit editor. A1 probe build.",
+	"CategoryPath": "Editor.Community",
+	"CreatedBy": "DNL DevKit Revival",
+	"EnabledByDefault": true,
+	"CanContainContent": false,
+	"Modules": [
+		{
+			"Name": "DNLReflectionPatch",
+			"Type": "Editor",
+			"LoadingPhase": "PostDefault"
+		}
+	]
+}

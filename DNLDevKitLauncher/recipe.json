@@ -1,0 +1,529 @@
+{
+ "version": "0.1-borrador (21-nov-2026)",
+ "descripcion": "Receta del launcher del DevKit: pasos ordenados para aplicar los arreglos y generar TheShard en local desde el juego del usuario. Reconstruida desde Docs\\SHARD_OF_FAITH_IMPORT.md, Docs\\SHARD_BLUEPRINTS_MAPS.md, Staging\\ShardPipeline\\import_progress.txt y las listas de trabajos. Se omiten pruebas y repeticiones de errores ya corregidos en las herramientas; eso lo tiene que confirmar la prueba de aceptación.",
+ "tokens": {
+  "{GAME_ROOT}": "carpeta DNL del juego final",
+  "{DEVKIT}": "raíz del DevKit del usuario",
+  "{WORK}": "carpeta de trabajo (Extracted, Staging)",
+  "{TOOLS}": "herramientas del paquete (ShardImport, umodel, plugins)",
+  "{LISTS}": "listas incluidas en el paquete (solo nombres y rutas con tokens, sin contenido de Snail)"
+ },
+ "confianza": {
+  "comprobado": "el paso y su forma de ejecutarlo están documentados y se usaron tal cual",
+  "revisar": "se hizo así, pero hubo repeticiones o correcciones; la prueba de aceptación tiene que confirmar que basta con este paso",
+  "por_escribir": "falta el script (se hizo a mano o con un script que no está en Tools)"
+ },
+ "modos_editor": {
+  "cmd": "run_import.ps1 -Cmd (UE4Editor-Cmd, sin ventana): assets y Blueprints",
+  "ventana": "run_import.ps1 sin -Cmd (UE4Editor con ventana, el usuario no debe tocarla): mapas, sonidos, texturas no potencia de dos, terreno y Blueprints de animación"
+ },
+ "steps": [
+  {
+   "id": "A1",
+   "fase": "A Arreglos",
+   "titulo": "Mapa de inicio del editor",
+   "titulo_en": "Editor startup map",
+   "tipo": "ini",
+   "fichero": "{DEVKIT}\\Game\\Config\\DefaultEngine.ini",
+   "cambio": "comentar la línea EditorStartupMap=/Game/Mods/DarkAndLight/maps/test (prefijo ';[DNL update] original: ')",
+   "accion": {
+    "tipo": "comentar",
+    "linea": "EditorStartupMap=/Game/Mods/DarkAndLight/maps/test"
+   },
+   "copia": true,
+   "confianza": "comprobado",
+   "minutos": 1
+  },
+  {
+   "id": "A2",
+   "fase": "A Arreglos",
+   "titulo": "Conservar el bytecode al cargar",
+   "titulo_en": "Keep bytecode when loading",
+   "tipo": "ini",
+   "fichero": "{DEVKIT}\\Game\\Config\\DefaultEditor.ini",
+   "cambio": "[StructSerialization] SkipByteCodeSerialization=false",
+   "accion": {
+    "tipo": "poner",
+    "seccion": "StructSerialization",
+    "clave": "SkipByteCodeSerialization",
+    "valor": "false"
+   },
+   "copia": true,
+   "confianza": "comprobado",
+   "minutos": 1
+  },
+  {
+   "id": "A3",
+   "fase": "A Arreglos",
+   "titulo": "Plugin de reflexión 2018 -> 2019",
+   "titulo_en": "Reflection plugin 2018 -> 2019",
+   "tipo": "plugin",
+   "origen": "{TOOLS}\\plugins\\DNLReflectionPatch",
+   "destino": "{DEVKIT}\\Game\\Plugins\\DNLReflectionPatch",
+   "confianza": "comprobado",
+   "nota": "binario y Data\\diff_2018_2019.tsv tal como están en C:\\DNL_DevKit_Build\\Game\\Plugins\\DNLReflectionPatch",
+   "minutos": 1
+  },
+  {
+   "id": "A4",
+   "fase": "A Arreglos",
+   "titulo": "Plugin protector de Blueprints",
+   "titulo_en": "Blueprint guard plugin",
+   "tipo": "plugin",
+   "origen": "{TOOLS}\\plugins\\DNLBlueprintGuard",
+   "destino": "{DEVKIT}\\Game\\Plugins\\DNLBlueprintGuard",
+   "confianza": "comprobado",
+   "nota": "lleva la lista protegida final (1412 entradas); E9 la vuelve a generar al final",
+   "minutos": 1
+  },
+  {
+   "id": "B1",
+   "fase": "B Arte",
+   "titulo": "Exportar TheShard del juego con UModel",
+   "titulo_en": "Export TheShard from the game with UModel",
+   "tipo": "python",
+   "script": "extract_game.py {LISTS}\\extract_list.tsv",
+   "entrada": "{LISTS}\\extract_list.tsv (6142 paquetes con fase, de Extracted\\_manifest\\results.jsonl con estado OK)",
+   "salida": "{WORK}\\Extracted",
+   "confianza": "comprobado",
+   "nota": "script escrito el 21-nov (el del 12-nov no se guardó). Opciones: texturas y materiales -dds, mallas y animaciones -notex, sonidos -sounds. Probado con 18 paquetes: los mismos 46 ficheros y tamaños que el 12-nov",
+   "minutos": 20
+  },
+  {
+   "id": "B2",
+   "fase": "B Arte",
+   "titulo": "Convertir texturas, mallas, animaciones y sonidos",
+   "titulo_en": "Convert textures, meshes, animations and sounds",
+   "tipo": "python",
+   "script": "shard_pipeline.py",
+   "args": [
+    "textures",
+    "fbx",
+    "sounds",
+    "jobs"
+   ],
+   "salida": "{WORK}\\Staging\\ShardPipeline\\jobs_all.tsv (4076 trabajos)",
+   "confianza": "comprobado",
+   "nota": "incluye la detección de .pskx esqueléticos (find_skeletal_pskx.py); sonidos con Blender",
+   "minutos": 30
+  },
+  {
+   "id": "B3",
+   "fase": "B Arte",
+   "titulo": "Importar el arte en el editor",
+   "titulo_en": "Import the art into the editor",
+   "tipo": "editor",
+   "modo": "ventana",
+   "lista": "{WORK}\\Staging\\ShardPipeline\\jobs_all.tsv",
+   "confianza": "comprobado",
+   "nota": "85 min la primera vez; reanudable",
+   "minutos": 90
+  },
+  {
+   "id": "C1",
+   "fase": "C Materiales y efectos",
+   "titulo": "Inventario y trabajos de materiales",
+   "titulo_en": "Material inventory and jobs",
+   "tipo": "python",
+   "script": [
+    "psk_slot_names.py",
+    "mesh_materials.py",
+    "material_inventory.py",
+    "make_material_jobs.py"
+   ],
+   "confianza": "revisar",
+   "nota": "el 14-nov hubo tres versiones de launder_list (v1, v2 y final) por correcciones de cooked_props; con las herramientas actuales debería bastar una pasada",
+   "minutos": 20
+  },
+  {
+   "id": "C2",
+   "fase": "C Materiales y efectos",
+   "titulo": "Blanquear materiales y texturas que faltaban",
+   "titulo_en": "Launder missing materials and textures",
+   "tipo": "editor",
+   "modo": "cmd",
+   "lista": "{LISTS}\\jobs_materials_all.tsv",
+   "origen_lista": "Staging\\ShardPipeline\\jobs_materials_all.tsv (1359 launder + 4 tex)",
+   "confianza": "revisar",
+   "minutos": 5
+  },
+  {
+   "id": "C3",
+   "fase": "C Materiales y efectos",
+   "titulo": "Segunda ronda: materiales nuevos y asignación a mallas",
+   "titulo_en": "Second round: new materials and mesh assignment",
+   "tipo": "editor",
+   "modo": "cmd",
+   "lista": "{LISTS}\\jobs_round2.tsv",
+   "origen_lista": "Staging\\ShardPipeline\\jobs_round2.tsv (711 meshmat + 23 launder + 6 tex)",
+   "confianza": "revisar",
+   "minutos": 5
+  },
+  {
+   "id": "C4",
+   "fase": "C Materiales y efectos",
+   "titulo": "Partículas, cubemaps y vector fields",
+   "titulo_en": "Particles, cubemaps and vector fields",
+   "tipo": "python+editor",
+   "modo": "cmd",
+   "script": [
+    "particle_inventory.py",
+    "make_cubemaps.py",
+    "make_particle_jobs.py"
+   ],
+   "lista": "{WORK}\\Staging\\ShardPipeline\\jobs_particles.tsv (811 launder + 2 cube + 1 tex)",
+   "confianza": "comprobado",
+   "minutos": 10
+  },
+  {
+   "id": "C5",
+   "fase": "C Materiales y efectos",
+   "titulo": "Ajustes reales de las texturas",
+   "titulo_en": "Real texture settings",
+   "tipo": "python+editor",
+   "modo": "cmd",
+   "script": "texture_props.py",
+   "lista": "{WORK}\\Staging\\ShardPipeline\\jobs_texprops.tsv (2114)",
+   "confianza": "comprobado",
+   "minutos": 5
+  },
+  {
+   "id": "C6",
+   "fase": "C Materiales y efectos",
+   "titulo": "Referencias perdidas y Flare_tex_001_Mat2",
+   "titulo_en": "Lost references and Flare_tex_001_Mat2",
+   "tipo": "python+editor",
+   "modo": "cmd",
+   "script": "check_dropped_refs.py",
+   "lista": "{LISTS}\\jobs_fixrefs.tsv (8 launder)",
+   "confianza": "revisar",
+   "originales": [
+    "/Game/Mods/DarkAndLight/effect/Materials/Flare/Flare_tex_001_Mat2"
+   ],
+   "nota": "sustituye el único original del DevKit (Mods/DarkAndLight/effect/Materials/Flare/Flare_tex_001_Mat2): el launcher guarda copia antes",
+   "restaurar": true,
+   "minutos": 5
+  },
+  {
+   "id": "D1",
+   "fase": "D Blueprints y mapas",
+   "titulo": "Inventario de Blueprints, mapas y dependencias",
+   "titulo_en": "Inventory of Blueprints, maps and dependencies",
+   "tipo": "python",
+   "script": [
+    "bp_map_inventory.py",
+    "bp_parents.py",
+    "base_parent_chain.py",
+    "bp_deps.py"
+   ],
+   "confianza": "revisar",
+   "minutos": 15
+  },
+  {
+   "id": "D2",
+   "fase": "D Blueprints y mapas",
+   "titulo": "Lote de la Quimera (piloto) y sus correcciones",
+   "titulo_en": "Chimera batch (pilot) and its fixes",
+   "tipo": "editor",
+   "modo": "cmd",
+   "lista": [
+    "{LISTS}\\jobs_chimera.tsv",
+    "{LISTS}\\jobs_extra_chimera.tsv",
+    "{LISTS}\\jobs_extra_chimera_snd.tsv",
+    "{LISTS}\\jobs_chimera_fix.tsv",
+    "{LISTS}\\jobs_chimera_redo.tsv",
+    "{LISTS}\\jobs_chimera_fix2.tsv"
+   ],
+   "confianza": "revisar",
+   "nota": "hay que ver si allbp (D4) ya cubre la Quimera con las herramientas actuales; si es así, este paso sobra. Los sonidos van con ventana",
+   "restaurar_listas": [
+    "jobs_chimera_fix.tsv",
+    "jobs_chimera_redo.tsv",
+    "jobs_chimera_fix2.tsv"
+   ],
+   "minutos": 20
+  },
+  {
+   "id": "D3",
+   "fase": "D Blueprints y mapas",
+   "titulo": "Lote de Ruins y referencias rotas",
+   "titulo_en": "Ruins batch and broken references",
+   "tipo": "editor",
+   "modo": "cmd",
+   "lista": [
+    "{LISTS}\\jobs_ruins.tsv",
+    "{LISTS}\\jobs_fix_broken.tsv",
+    "{LISTS}\\jobs_ruins_fix.tsv"
+   ],
+   "confianza": "revisar",
+   "restaurar_listas": [
+    "jobs_fix_broken.tsv",
+    "jobs_ruins_fix.tsv"
+   ],
+   "minutos": 10
+  },
+  {
+   "id": "D4",
+   "fase": "D Blueprints y mapas",
+   "titulo": "Todos los Blueprints",
+   "titulo_en": "All Blueprints",
+   "tipo": "python+editor",
+   "modo": "cmd",
+   "script": "launder_set.py allbp @{LISTS}\\bp_roots.txt",
+   "lista": "{WORK}\\Staging\\ShardPipeline\\jobs_allbp.tsv (1383)",
+   "confianza": "revisar",
+   "minutos": 15
+  },
+  {
+   "id": "D5",
+   "fase": "D Blueprints y mapas",
+   "titulo": "Assets no blanqueables de los Blueprints",
+   "titulo_en": "Non-launderable Blueprint assets",
+   "tipo": "python+editor",
+   "modo": "ventana",
+   "script": [
+    "extra_assets.py {LISTS}\\extra_allbp.tsv extra_allbp",
+    "extra_assets.py {LISTS}\\extra_allbp2.tsv extra_allbp2"
+   ],
+   "lista": [
+    "{WORK}\\Staging\\ShardPipeline\\jobs_extra_allbp.tsv",
+    "{WORK}\\Staging\\ShardPipeline\\jobs_extra_allbp2.tsv",
+    "{LISTS}\\jobs_tex_fix.tsv"
+   ],
+   "confianza": "revisar",
+   "minutos": 15
+  },
+  {
+   "id": "D6",
+   "fase": "D Blueprints y mapas",
+   "titulo": "Segunda pasada de los Blueprints",
+   "titulo_en": "Second Blueprint pass",
+   "tipo": "python+editor",
+   "modo": "cmd",
+   "script": "fix_dropped.py",
+   "lista": "{LISTS}\\jobs_allbp_fix.tsv (70)",
+   "confianza": "revisar",
+   "restaurar": true,
+   "minutos": 5
+  },
+  {
+   "id": "D7",
+   "fase": "D Blueprints y mapas",
+   "titulo": "Assets de los mapas",
+   "titulo_en": "Map assets",
+   "tipo": "python+editor",
+   "modo": "cmd",
+   "script": "launder_set.py allmaps @{LISTS}\\map_roots.txt",
+   "lista": [
+    "{LISTS}\\jobs_allmaps_assets.tsv (349)"
+   ],
+   "confianza": "revisar",
+   "minutos": 10
+  },
+  {
+   "id": "D8",
+   "fase": "D Blueprints y mapas",
+   "titulo": "Assets no blanqueables de los mapas y sus materiales",
+   "titulo_en": "Non-launderable map assets and their materials",
+   "tipo": "python+editor",
+   "modo": "ventana",
+   "script": "extra_assets.py {LISTS}\\extra_maps.tsv extra_maps",
+   "lista": [
+    "{WORK}\\Staging\\ShardPipeline\\jobs_extra_maps.tsv",
+    "{LISTS}\\jobs_meshmat_extra.tsv"
+   ],
+   "confianza": "revisar",
+   "minutos": 10
+  },
+  {
+   "id": "D9",
+   "fase": "D Blueprints y mapas",
+   "titulo": "Los 83 mapas con precargas de los puntos de aparición",
+   "titulo_en": "The 83 maps with spawn point preloads",
+   "tipo": "python+editor",
+   "modo": "ventana",
+   "script": "spawn_preloads.py",
+   "lista": "{LISTS}\\jobs_maps_final_pre.tsv (83 launder + 44 preload)",
+   "confianza": "revisar",
+   "nota": "tras un fallo a mitad de carga el editor queda mal: el importador se cierra y la pasada siguiente continúa",
+   "minutos": 30
+  },
+  {
+   "id": "D10",
+   "fase": "D Blueprints y mapas",
+   "titulo": "Terreno de landscape_TheShard",
+   "titulo_en": "landscape_TheShard terrain",
+   "tipo": "python+editor",
+   "modo": "ventana",
+   "script": [
+    "launcher_prep.py land_png landscape_TheShard",
+    "landscape_info.py landscape_TheShard",
+    "landscape_prep.py landscape_TheShard"
+   ],
+   "lista": "{LISTS}\\jobs_land_full.tsv (502 landtex + 209 landheight + 209 landcol + 1 launder)",
+   "confianza": "revisar",
+   "nota": "land_png (nuevo, 22-nov) exporta con UModel las 502 texturas del mapa a PNG sin pérdida, como se hizo a mano el 14-nov",
+   "minutos": 30
+  },
+  {
+   "id": "E1",
+   "fase": "E Grafos",
+   "titulo": "Clasificar Blueprints y copia de seguridad",
+   "titulo_en": "Classify Blueprints and back them up",
+   "tipo": "python",
+   "script": [
+    "kismet_survey.py",
+    "bp_classify.py",
+    "launcher_prep.py backup_bps {WORK}\\Staging\\ShardPipeline\\jobs_bpprep_all.tsv"
+   ],
+   "salida": "{WORK}\\Staging\\ShardPipeline\\bp_classes.tsv; copia en {WORK}\\Staging\\bpprep_backup_all",
+   "confianza": "revisar",
+   "lista": "{LISTS}\\jobs_bpprep_all.tsv (se copia a Staging para la copia de seguridad)",
+   "minutos": 10
+  },
+  {
+   "id": "E2",
+   "fase": "E Grafos",
+   "titulo": "Convertir los 1098 Blueprints sin lógica (hijos primero)",
+   "titulo_en": "Convert the 1098 logic-free Blueprints (children first)",
+   "tipo": "editor",
+   "modo": "cmd",
+   "lista": "{LISTS}\\jobs_bpprep_all.tsv (1095)",
+   "confianza": "revisar",
+   "nota": "el 17-nov hicieron falta bpprep_rest, redo y flags por fallos ya corregidos (salto si ya tiene grafos, banderas en +0x48); con las herramientas actuales debería bastar esta lista",
+   "minutos": 90
+  },
+  {
+   "id": "E3",
+   "fase": "E Grafos",
+   "titulo": "Padres con hijos convertidos y widgets",
+   "titulo_en": "Parents with converted children and widgets",
+   "tipo": "editor",
+   "modo": "cmd",
+   "entorno": {
+    "DNLSHARD_USERTEST": "1"
+   },
+   "lista": [
+    "{LISTS}\\jobs_bpprep_16.tsv (32)",
+    "{LISTS}\\jobs_bpprep_widgets.tsv (4)"
+   ],
+   "confianza": "revisar",
+   "minutos": 15
+  },
+  {
+   "id": "E4",
+   "fase": "E Grafos",
+   "titulo": "Firmas de las funciones llamadas",
+   "titulo_en": "Signatures of the called functions",
+   "tipo": "python+editor",
+   "modo": "cmd",
+   "script": "kismet_graph.py sigs @{LISTS}\\logic_bps.txt @{LISTS}\\animgraph_bps.txt",
+   "lista": [
+    "{LISTS}\\jobs_funcsig_all.tsv (4388: todas las funciones del juego, auditoría del 18-nov)",
+    "{WORK}\\Staging\\ShardPipeline\\jobs_funcsig.tsv (las que llaman los 18 y los 5)"
+   ],
+   "salida": "{DEVKIT}\\Game\\Saved\\ShardImport\\funcsig.tsv (el importador añade al final, no sobrescribe)",
+   "confianza": "revisar",
+   "nota": "el 17 y 18-nov se volcaron por partes (test, all, new, new2, missing); aquí se vuelcan todas de una vez y después las de los 23 Blueprints",
+   "minutos": 15
+  },
+  {
+   "id": "E5",
+   "fase": "E Grafos",
+   "titulo": "Grafos de los 18 Blueprints con lógica",
+   "titulo_en": "Graphs of the 18 Blueprints with logic",
+   "tipo": "python+editor",
+   "modo": "cmd",
+   "script": "kismet_graph.py specs @{LISTS}\\logic_bps.txt",
+   "lista": "{LISTS}\\jobs_bpgraph_all18.tsv (18)",
+   "confianza": "revisar",
+   "nota": "specs (nuevo, 22-nov) escribe graphspec\\<paquete>.tsv para cada uno, las rutas que espera jobs_bpgraph_all18. Después del 18-nov hubo correcciones sueltas (bomber, fix_a, fix_b, lakes): la prueba de aceptación dirá con kismet_graph.py compare si siguen haciendo falta",
+   "minutos": 20
+  },
+  {
+   "id": "E6",
+   "fase": "E Grafos",
+   "titulo": "Blueprints de animación hijos",
+   "titulo_en": "Child animation Blueprints",
+   "tipo": "python+editor",
+   "modo": "cmd",
+   "script": "kismet_anim.py",
+   "lista": "{WORK}\\Staging\\ShardPipeline\\jobs_anim_children.tsv (31)",
+   "confianza": "revisar",
+   "nota": "kismet_anim.py sin nombres escribe los 31 (el 18-nov se hicieron en dos tandas: anim_28 y los 3 hijos de Medusa)",
+   "minutos": 10
+  },
+  {
+   "id": "E7",
+   "fase": "E Grafos",
+   "titulo": "Los 5 Blueprints de animación con grafo propio",
+   "titulo_en": "The 5 animation Blueprints with their own graph",
+   "tipo": "python+editor",
+   "modo": "ventana",
+   "script": "kismet_animgraph.py MedusaBow_AnimBP GiantBufo_AnimBlueprint GiantBufo_Blue_AnimBlueprint Dharkhu_Animation_BP Medusa_Anim_BP",
+   "lista": [
+    "{WORK}\\Staging\\ShardPipeline\\jobs_animgraph_MedusaBow_AnimBP.tsv",
+    "{WORK}\\Staging\\ShardPipeline\\jobs_animgraph_GiantBufo_AnimBlueprint.tsv",
+    "{WORK}\\Staging\\ShardPipeline\\jobs_animgraph_GiantBufo_Blue_AnimBlueprint.tsv",
+    "{WORK}\\Staging\\ShardPipeline\\jobs_animgraph_Dharkhu_Animation_BP.tsv",
+    "{WORK}\\Staging\\ShardPipeline\\jobs_animgraph_Medusa_Anim_BP.tsv"
+   ],
+   "borrar_antes": "{DEVKIT}\\Game\\Saved\\ShardImport\\crashed.txt",
+   "confianza": "comprobado",
+   "nota": "con ventana: en modo comando el reinstanciador se cae. crashed.txt haría saltar trabajos que se cayeron en un intento anterior",
+   "minutos": 20
+  },
+  {
+   "id": "E8",
+   "fase": "E Grafos",
+   "titulo": "Lista protegida definitiva",
+   "titulo_en": "Final protected list",
+   "tipo": "python",
+   "script": "protected_bps.py",
+   "entorno": {
+    "DNL_PROTECTED_OUT": "{DEVKIT}\\Game\\Plugins\\DNLBlueprintGuard\\Config\\ProtectedBlueprints.txt"
+   },
+   "confianza": "comprobado",
+   "minutos": 5
+  },
+  {
+   "id": "F1",
+   "fase": "F Comprobación",
+   "titulo": "Cargar todo TheShard",
+   "titulo_en": "Load all of TheShard",
+   "tipo": "powershell",
+   "script": "verify_all.ps1",
+   "confianza": "comprobado",
+   "minutos": 90
+  },
+  {
+   "id": "F2",
+   "fase": "F Comprobación",
+   "titulo": "Referencias, imports y bytecode",
+   "titulo_en": "References, imports and bytecode",
+   "tipo": "python",
+   "script": [
+    "check_dropped_refs.py",
+    "check_broken_imports.py",
+    "bp_bytecode_check.py",
+    "bp_verify_converted.py",
+    "kismet_graph.py compare @{LISTS}\\logic_bps.txt",
+    "kismet_animgraph_verify.py MedusaBow_AnimBP GiantBufo_AnimBlueprint GiantBufo_Blue_AnimBlueprint Dharkhu_Animation_BP Medusa_Anim_BP"
+   ],
+   "confianza": "comprobado",
+   "minutos": 30
+  },
+  {
+   "id": "G1",
+   "fase": "G Opcional",
+   "titulo": "Parche para jugadores",
+   "titulo_en": "Player patch",
+   "tipo": "programa",
+   "script": "DNLModFixSetup.exe",
+   "confianza": "comprobado",
+   "minutos": 0
+  }
+ ],
+ "notas_ejecutor": "Antes de importar cada lista, el ejecutor exporta los PNG que falten de sus trabajos tex (launcher_prep missing_png) y copia del juego los paquetes cocinados de sus trabajos launder (copy_cooked; restore_cooked si el paso tiene \"restaurar\" o la lista está en \"restaurar_listas\").",
+ "minutos_total": 659
+}

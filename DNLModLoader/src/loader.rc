@@ -1,0 +1,30 @@
+// Información de versión del cargador. El instalador la usa para reconocer un version.dll propio y no sustituir el de otro programa.
+#include <winver.h>
+
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION     1,0,0,0
+ PRODUCTVERSION  1,0,0,0
+ FILEFLAGSMASK   VS_FFI_FILEFLAGSMASK
+ FILEFLAGS       0
+ FILEOS          VOS_NT_WINDOWS32
+ FILETYPE        VFT_DLL
+ FILESUBTYPE     VFT2_UNKNOWN
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "FileDescription",  "DNL Mod Loader - fixes mod loading in Dark and Light (version.dll proxy)\0"
+            VALUE "FileVersion",      "1.0.0.0\0"
+            VALUE "InternalName",     "DNLModLoader\0"
+            VALUE "OriginalFilename", "version.dll\0"
+            VALUE "ProductName",      "DNL Mod Loader\0"
+            VALUE "ProductVersion",   "1.0\0"
+            VALUE "Comments",         "Community fix for Dark and Light (build 4388726). Not affiliated with Snail Games.\0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

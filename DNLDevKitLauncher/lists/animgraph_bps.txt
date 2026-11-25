@@ -1,0 +1,6 @@
+# Los 5 Blueprints de animación con grafo propio (paso E7)
+TheShard/Characters/Weapons/Medusa_Bow/MedusaBow_AnimBP
+TheShard/Characters/Monster/GiantBufo/GiantBufo_AnimBlueprint
+TheShard/Characters/Monster/GiantBufo/BOSS/GiantBufo_Blue_AnimBlueprint
+TheShard/Characters/Monster/SandLizard/Dharkhu_Animation_BP
+TheShard/Characters/Medusa/Medusa_Anim_BP

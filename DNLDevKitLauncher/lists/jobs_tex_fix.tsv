@@ -1,0 +1,2 @@
+tex	{WORK}\Staging\ExtraExtract\Mods\DarkAndLight\ui\resource\inv\TransferNode_bkg.png	/Game/Mods/DarkAndLight/ui/resource/inv/TransferNode_bkg	TransferNode_bkg
+texprops	-	/Game/Mods/DarkAndLight/ui/resource/inv/TransferNode_bkg	TransferNode_bkg	CompressionNoAlpha=0;CompressionSettings=TC_Default;LODGroup=TEXTUREGROUP_UI;NeverStream=1;SRGB=1

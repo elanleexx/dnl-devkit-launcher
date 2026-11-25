@@ -1,0 +1,18 @@
+{
+	"PluginFileVersion": 3,
+	"Version": 1,
+	"VersionName": "0.1",
+	"FriendlyName": "DNL Blueprint Guard",
+	"Description": "Keeps Shard of Faith Blueprints extracted from the final game (no graphs) from being recompiled empty on load.",
+	"CategoryPath": "Editor.Community",
+	"CreatedBy": "DNL DevKit Revival",
+	"EnabledByDefault": true,
+	"CanContainContent": false,
+	"Modules": [
+		{
+			"Name": "DNLBlueprintGuard",
+			"Type": "Editor",
+			"LoadingPhase": "Default"
+		}
+	]
+}

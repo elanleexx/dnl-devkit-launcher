@@ -1,0 +1,18 @@
+{
+	"PluginFileVersion": 3,
+	"Version": 1,
+	"VersionName": "0.1",
+	"FriendlyName": "DNL Shard Import",
+	"Description": "Batch importer for Shard of Faith assets converted to FBX/DDS/WAV. Acts only when the DNLSHARD_JOBS environment variable is set; then closes the editor.",
+	"CategoryPath": "Editor.Community",
+	"CreatedBy": "DNL DevKit Revival",
+	"EnabledByDefault": true,
+	"CanContainContent": false,
+	"Modules": [
+		{
+			"Name": "DNLShardImport",
+			"Type": "Editor",
+			"LoadingPhase": "PostEngineInit"
+		}
+	]
+}

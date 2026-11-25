@@ -1,0 +1,463 @@
+// DNL Mod Loader 1.0: repara la carga de mods del Dark and Light final (build 4388726, DNL.exe con marca de tiempo 5DC9271D).
+// Entra como version.dll (sus funciones se reenvían a la copia del sistema) y solo actúa dentro de DNL.exe.
+//
+// Qué arregla:
+//  1. Mods con ID de Workshop >= 2^31: el juego los descarta antes de UShooterEngine::LoadGameMods. El cargador los añade a la lista
+//     (ID real), corrige la carpeta (%lld -> %d: el juego los instala en Content\Mods\<ID como int32 con signo>) y el nombre del
+//     paquete de datos (LoadGameMods lo forma con un puntero en lugar del ID; los mods registrados al arrancar cargan igual, los
+//     añadidos no). Así sus PrimalGameData se fusionan (Remap_*, Additional*...).
+//  2. Árbol tecnológico: los mods guardan sus ramas en ModTechTreeArray de su *GameDataPlus*, que el juego nunca carga, y la pestaña
+//     TechMod no funciona en el juego final. El cargador carga esos GameDataPlus y añade sus ramas como categorías de TechGame,
+//     quita recompensas vacías, da IndexID nuevos y estables a los rangos repetidos y enlaza cada recompensa con su engrama.
+//
+// Registro: DNL\Saved\DNLModLoader\loader.log. Para desactivarlo: fichero DNLModLoader.disable junto a DNL.exe.
+// Historia y direcciones: README.md; la versión 0.6.5 con todos los diagnósticos está en Staging\DNLModLoader_versions.
+#include <windows.h>
+#include <cstdio>
+#include <cstdint>
+#include <cwchar>
+#include "version_exports.h"
+
+static const wchar_t* kVersion = L"1.0";
+static FILE* gLog = nullptr;
+static CRITICAL_SECTION gLogLock;
+static char* gBase = nullptr;
+
+static void Log(const wchar_t* fmt, ...) {
+    if (!gLog) return;
+    EnterCriticalSection(&gLogLock);
+    SYSTEMTIME t; GetLocalTime(&t);
+    fwprintf(gLog, L"[%02d:%02d:%02d.%03d] ", t.wHour, t.wMinute, t.wSecond, t.wMilliseconds);
+    va_list a; va_start(a, fmt); vfwprintf(gLog, fmt, a); va_end(a);
+    fwprintf(gLog, L"\n"); fflush(gLog);
+    LeaveCriticalSection(&gLogLock);
+}
+
+// ---------------- Direcciones del DNL.exe final (RVA) ----------------
+static const DWORD kLoadMods = 0x4E5010;         // UShooterEngine::LoadGameMods(const TArray<FModInfo>&, bool), virtual
+static const DWORD kLoadModsSlot = 0x2EC4E70;    // su entrada en la tabla virtual del motor
+static const DWORD kLoadPackageAsync = 0xE3F720; // LoadPackageAsync(const FString& Name, ...)
+static const DWORD kTechInit = 0x2C28C0;         // construcción del árbol (rcx = PrimalGameData; marca en +0x3C68)
+static const DWORD kStaticLoadObject = 0xE9EC70;
+static const DWORD kGEngine = 0x329A698, kGMalloc = 0x327DA90, kObjectClass = 0x3331DD0;
+
+// ---------------- Utilidades ----------------
+struct RawArray { char* Data; int32_t Num; int32_t Max; };
+struct FStr { wchar_t* Data; int32_t Num; int32_t Max; };
+static int HexToBytes(const char* hex, unsigned char* out) { int n = 0; for (; hex[0] && hex[1]; hex += 2) { unsigned v; sscanf_s(hex, "%2x", &v); out[n++] = (unsigned char)v; } return n; }
+static bool Readable(const void* p, size_t n) {
+    MEMORY_BASIC_INFORMATION m;
+    if (!p || !VirtualQuery(p, &m, sizeof m) || m.State != MEM_COMMIT || (m.Protect & (PAGE_NOACCESS | PAGE_GUARD))) return false;
+    return (const char*)p + n <= (const char*)m.BaseAddress + m.RegionSize;
+}
+static uint64_t Q(const void* p) { return Readable(p, 8) ? *(const uint64_t*)p : 0; }
+static uint64_t Globals() { return Q((void*)(Q(gBase + kGEngine) + 0x1D0)); }     // UPrimalGlobals
+static void ExeDir(wchar_t* out) { GetModuleFileNameW(nullptr, out, MAX_PATH); if (wchar_t* s = wcsrchr(out, L'\\')) *s = 0; }
+
+static bool CheckVersion() {
+    struct Probe { DWORD rva; const char* hex; };
+    static const Probe probes[] = {
+        { 0x4E55AA, "488d15" }, { kLoadMods, "4c8bdc4588431849895310554157498dab28feffff4881ec" },
+    };
+    for (const Probe& p : probes) { unsigned char w[64]; int n = HexToBytes(p.hex, w); if (memcmp(gBase + p.rva, w, n) != 0) return false; }
+    return true;
+}
+
+// Sustituye los primeros bytes de una función por un salto a 'target', tras comprobar que son los esperados. Si 'trampOut' no es
+// nulo, crea un trampolín con las instrucciones movidas (sin direcciones relativas a RIP) y un salto de vuelta.
+static bool PatchJump(DWORD rva, const char* expectedHex, void* target, int stolen, void** trampOut) {
+    unsigned char want[32]; int n = HexToBytes(expectedHex, want);
+    unsigned char* p = (unsigned char*)gBase + rva;
+    if (memcmp(p, want, n) != 0) { Log(L"  bytes inesperados en %X: no se engancha", rva); return false; }
+    if (trampOut) {
+        unsigned char* t = (unsigned char*)VirtualAlloc(nullptr, 64, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+        if (!t) return false;
+        memcpy(t, p, stolen);
+        t[stolen] = 0xFF; t[stolen + 1] = 0x25; *(uint32_t*)(t + stolen + 2) = 0; *(uint64_t*)(t + stolen + 6) = (uint64_t)(p + stolen);
+        *trampOut = t;
+    }
+    DWORD old; if (!VirtualProtect(p, stolen, PAGE_EXECUTE_READWRITE, &old)) return false;
+    p[0] = 0xFF; p[1] = 0x25; *(uint32_t*)(p + 2) = 0; *(uint64_t*)(p + 6) = (uint64_t)target;
+    for (int i = 14; i < stolen; ++i) p[i] = 0xCC;
+    VirtualProtect(p, stolen, old, &old); FlushInstructionCache(GetCurrentProcess(), p, stolen);
+    return true;
+}
+
+// ---------------- 1. Mods con ID alto ----------------
+static const int kModInfoSize = 0x30;   // FModInfo: ID (uint64) en +0; el resto queda a cero
+static int ReadActiveMods(uint64_t* out, int maxIds) {
+    wchar_t ini[MAX_PATH]; ExeDir(ini);
+    wcscat_s(ini, L"\\..\\..\\Saved\\Config\\WindowsNoEditor\\GameUserSettings.ini");
+    wchar_t buf[4096] = { 0 };
+    GetPrivateProfileStringW(L"ServerSettings", L"ActiveMods", L"", buf, 4096, ini);
+    int n = 0; wchar_t* ctx = nullptr;
+    for (wchar_t* tok = wcstok_s(buf, L", ", &ctx); tok && n < maxIds; tok = wcstok_s(nullptr, L", ", &ctx)) out[n++] = _wcstoui64(tok, nullptr, 10);
+    return n;
+}
+static bool ModFolderReady(long long folder) {
+    wchar_t f[MAX_PATH]; ExeDir(f);
+    wchar_t p[MAX_PATH]; swprintf_s(p, L"%s\\..\\..\\Content\\Mods\\%lld\\modmeta.info", f, folder);
+    return GetFileAttributesW(p) != INVALID_FILE_ATTRIBUTES;
+}
+static long long gAdded[16]; static volatile LONG gNumAdded = 0;   // carpetas (ID con signo) de los mods añadidos
+// Lista propia para LoadGameMods: la del juego (copia superficial, sin tocarla) más los mods con ID alto que faltan.
+static bool BuildModList(const RawArray* orig, RawArray* mine) {
+    uint64_t active[64]; int na = ReadActiveMods(active, 64);
+    int origNum = (orig && orig->Num > 0 && orig->Num < 1000) ? orig->Num : 0;
+    uint64_t add[64]; int nadd = 0;
+    gNumAdded = 0;
+    for (int i = 0; i < na; ++i) {
+        if (active[i] < 0x80000000ull || active[i] > 0xFFFFFFFFull) continue;
+        uint32_t low = (uint32_t)active[i]; bool present = false;
+        for (int k = 0; k < origNum; ++k) if ((uint32_t)Q(orig->Data + k * kModInfoSize) == low) present = true;
+        long long folder = (long long)(int32_t)low;
+        if (present) continue;
+        if (!ModFolderReady(folder)) { Log(L"  mod %llu: no está instalado (falta Content\\Mods\\%lld\\modmeta.info)", (unsigned long long)active[i], folder); continue; }
+        add[nadd++] = active[i];
+        if (gNumAdded < 16) gAdded[gNumAdded++] = folder;
+        Log(L"  mod %llu: añadido a la carga (carpeta %lld)", (unsigned long long)active[i], folder);
+    }
+    if (!nadd) return false;
+    int total = origNum + nadd;
+    char* data = (char*)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, (size_t)total * kModInfoSize);
+    if (!data) return false;
+    if (origNum) memcpy(data, orig->Data, (size_t)origNum * kModInfoSize);
+    for (int i = 0; i < nadd; ++i) *(uint64_t*)(data + (origNum + i) * kModInfoSize) = add[i];
+    mine->Data = data; mine->Num = total; mine->Max = total;
+    return true;
+}
+
+// Formatos de carpeta que solo usa LoadGameMods: "%lld" -> "%d" (idéntico para ID bajos; carpeta real para los altos).
+static bool PatchFolderFormats() {
+    struct FormatPatch { DWORD rva; const wchar_t* expected; const wchar_t* replacement; };
+    static const FormatPatch formats[] = {
+        { 0x28C53E8, L"%s/Mods/%lld", L"%s/Mods/%d" }, { 0x28C5418, L"%s/Mods/%lld", L"%s/Mods/%d" },
+        { 0x28C5438, L"/Game/Mods/%lld", L"/Game/Mods/%d" }, { 0x28C5320, L"/Game/Mods/%lld", L"/Game/Mods/%d" },
+    };
+    for (const FormatPatch& p : formats)
+        if (wcscmp((const wchar_t*)(gBase + p.rva), p.expected) != 0) { Log(L"  el texto en %X no es el esperado", p.rva); return false; }
+    for (const FormatPatch& p : formats) {
+        wchar_t* s = (wchar_t*)(gBase + p.rva); size_t n = (wcslen(p.expected) + 1) * sizeof(wchar_t);
+        DWORD old; if (!VirtualProtect(s, n, PAGE_READWRITE, &old)) return false;
+        memset(s, 0, n); wcscpy_s(s, wcslen(p.expected) + 1, p.replacement);
+        VirtualProtect(s, n, old, &old);
+    }
+    return true;
+}
+
+// Nombre del paquete de datos de los mods añadidos: solo durante LoadGameMods, "/Game/Mods/<basura>/<datos>" -> "/Game/Mods/<ID con
+// signo>/<datos>" si ese fichero existe en la carpeta de uno de los mods añadidos.
+static volatile LONG gInLoadMods = 0;
+static wchar_t gFixedName[512]; static FStr gFixedStr;
+static void* FixPackageName(void* nameArg) {
+    if (!gInLoadMods) return nullptr;
+    __try {
+        FStr* n = (FStr*)nameArg;
+        if (!Readable(n, 16) || !n->Data || n->Num <= 1 || n->Num > 400 || !Readable(n->Data, n->Num * 2)) return nullptr;
+        if (wcsncmp(n->Data, L"/Game/Mods/", 11) != 0) return nullptr;
+        const wchar_t* base = wcsrchr(n->Data, L'/') + 1;
+        wchar_t exe[MAX_PATH]; ExeDir(exe);
+        for (LONG i = 0; i < gNumAdded; ++i) {
+            wchar_t f[MAX_PATH]; swprintf_s(f, L"%s\\..\\..\\Content\\Mods\\%lld\\%s.uasset", exe, gAdded[i], base);
+            if (GetFileAttributesW(f) == INVALID_FILE_ATTRIBUTES) continue;
+            int len = swprintf_s(gFixedName, L"/Game/Mods/%lld/%s", gAdded[i], base);
+            if (len <= 0) return nullptr;
+            gFixedStr.Data = gFixedName; gFixedStr.Num = len + 1; gFixedStr.Max = 512;
+            Log(L"  datos generales: %s", gFixedName);
+            return &gFixedStr;
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    return nullptr;
+}
+// Puente en código máquina para LoadPackageAsync: guarda rcx, rdx, r8 y r9, llama a FixPackageName(rcx) y, si devuelve un nombre,
+// lo pone en rcx; después salta a la función original sin tocar los argumentos de pila.
+static bool InstallNameFix() {
+    static const unsigned char code[] = {
+        0x51, 0x52, 0x41, 0x50, 0x41, 0x51,             // push rcx, rdx, r8, r9
+        0x48, 0x83, 0xEC, 0x28,                         // sub rsp, 28h
+        0xFF, 0x15, 24, 0, 0, 0,                        // call [FixPackageName]
+        0x48, 0x83, 0xC4, 0x28,                         // add rsp, 28h
+        0x41, 0x59, 0x41, 0x58, 0x5A, 0x59,             // pop r9, r8, rdx, rcx
+        0x48, 0x85, 0xC0,                               // test rax, rax
+        0x48, 0x0F, 0x45, 0xC8,                         // cmovnz rcx, rax
+        0xFF, 0x25, 9, 0, 0, 0,                         // jmp [trampolín]
+        0xCC };
+    unsigned char* stub = (unsigned char*)VirtualAlloc(nullptr, 64, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+    if (!stub) return false;
+    memcpy(stub, code, sizeof code);
+    *(void**)(stub + 40) = (void*)&FixPackageName;
+    return PatchJump(kLoadPackageAsync, "48895c2408488974241048897c2420", stub, 15, (void**)(stub + 48));
+}
+
+// ---------------- 2. Árbol tecnológico ----------------
+// PrimalGameDataPlus activo: PrimalGlobals +0x70, si no +0x68. TechTreeManager (+0x48): GameTechTreeArray.TechTreeArray en Plus +0x80
+// y ModTechTreeArray.TechTreeArray en +0xA0. Categoría (TechnologyTreeAssemble) 0x120 -> grupos TechTreeArr +0x110 (0xD8) ->
+// rangos +0xC0 (TechnicTreeInfo, 0x88: BluePrintInfoClasses +0x28, IndexID +0x38, NeedOwerTech +0x68) -> recompensas (0x20:
+// EngramBlueprintClasse +0, EngramTechEntrie +8, NeedOwerIndex +0x10).
+typedef void* (*StaticLoadObjectFn)(void* cls, void* outer, const wchar_t* name, const wchar_t* file, uint32_t flags, void* sandbox, bool reconcile);
+static const int kTreeElem = 0x120, kGroupElem = 0xD8, kRankElem = 0x88, kModTree = 0xA0, kGameTree = 0x80;
+struct ModPlus { void* cdo; wchar_t path[300]; long long folder; };
+static ModPlus gPlus[32]; static int gNumPlus = 0; static bool gPlusLoaded = false, gPlusMoved = false;
+static uint64_t gTreeTarget = 0; static int gModCatStart = 0, gModCatCount = 0;
+
+static void FindPlusFiles(const wchar_t* dir, const wchar_t* rel, wchar_t found[][MAX_PATH], int& n, int maxN) {
+    wchar_t pat[MAX_PATH]; swprintf_s(pat, L"%s\\*", dir);
+    WIN32_FIND_DATAW fd; HANDLE h = FindFirstFileW(pat, &fd);
+    if (h == INVALID_HANDLE_VALUE) return;
+    do {
+        if (fd.cFileName[0] == L'.') continue;
+        wchar_t sub[MAX_PATH], subRel[MAX_PATH];
+        swprintf_s(sub, L"%s\\%s", dir, fd.cFileName);
+        swprintf_s(subRel, L"%s%s%s", rel, rel[0] ? L"/" : L"", fd.cFileName);
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) FindPlusFiles(sub, subRel, found, n, maxN);
+        else if (n < maxN && wcsstr(fd.cFileName, L"GameDataPlus") && wcsstr(fd.cFileName, L".uasset")) {
+            wcscpy_s(found[n], subRel); *wcsrchr(found[n], L'.') = 0; ++n;
+        }
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+}
+static void* UObjectClass() {
+    void* c = (void*)Q(gBase + kObjectClass);
+    if (c) return c;
+    uint64_t cls = Q((void*)(Q(gBase + kGEngine) + 0x10));
+    while (cls && Q((void*)(cls + 0x30))) cls = Q((void*)(cls + 0x30));
+    return (void*)cls;
+}
+// Carga (una vez por sesión) el objeto por defecto del *GameDataPlus* de cada mod activo. Se llama desde LoadGameMods, nunca durante
+// la carga asíncrona del mapa (la 0.6.2 lo hacía en la primera construcción del árbol y el juego se cerraba).
+static void PreloadModPlus() {
+    if (gPlusLoaded) return;
+    gPlusLoaded = true;
+    uint64_t active[64]; int na = ReadActiveMods(active, 64);
+    wchar_t exe[MAX_PATH]; ExeDir(exe);
+    void* objCls = UObjectClass();
+    StaticLoadObjectFn load = (StaticLoadObjectFn)(gBase + kStaticLoadObject);
+    for (int i = 0; i < na && gNumPlus < 32; ++i) {
+        long long folder = (long long)(int32_t)(uint32_t)active[i];
+        wchar_t dir[MAX_PATH]; swprintf_s(dir, L"%s\\..\\..\\Content\\Mods\\%lld", exe, folder);
+        wchar_t found[4][MAX_PATH]; int n = 0; FindPlusFiles(dir, L"", found, n, 4);
+        for (int k = 0; k < n && gNumPlus < 32; ++k) {
+            const wchar_t* base = wcsrchr(found[k], L'/'); base = base ? base + 1 : found[k];
+            ModPlus& m = gPlus[gNumPlus];
+            swprintf_s(m.path, L"/Game/Mods/%lld/%s.Default__%s_C", folder, found[k], base);
+            m.cdo = load(objCls, nullptr, m.path, nullptr, 0, nullptr, true);
+            m.folder = folder;
+            RawArray* src = m.cdo ? (RawArray*)((char*)m.cdo + kModTree) : nullptr;
+            Log(L"  árbol del mod %llu: %s (%d ramas)", (unsigned long long)active[i], m.cdo ? L"cargado" : L"no se pudo cargar",
+                src && Readable(src, 16) ? src->Num : 0);
+            if (m.cdo) ++gNumPlus;
+        }
+    }
+}
+
+struct IdSet { int v[4096]; int n; bool has(int x) const { for (int i = 0; i < n; ++i) if (v[i] == x) return true; return false; } void add(int x) { if (n < 4096) v[n++] = x; } };
+static IdSet gUsedIds;
+template <typename F> static void ForEachRank(RawArray* cats, int first, int count, F f) {
+    for (int c = first; c < first + count && c < cats->Num; ++c) {
+        RawArray* groups = (RawArray*)(cats->Data + (size_t)c * kTreeElem + 0x110);
+        for (int g = 0; g < groups->Num; ++g) {
+            RawArray* ranks = (RawArray*)(groups->Data + (size_t)g * kGroupElem + 0xC0);
+            for (int r = 0; r < ranks->Num; ++r) f(ranks->Data + (size_t)r * kRankElem);
+        }
+    }
+}
+// Quita recompensas vacías y da IndexID nuevos (1000000 + (ID del mod mod 1000) * 1000 + (IndexID mod 1000), subiendo si está
+// ocupado) a los rangos que chocan con el juego o con un mod anterior. NeedOwerTech del mismo mod se actualiza igual.
+static void CleanModBranches(RawArray* src, long long folder) {
+    int oldIds[256], newIds[256], nMap = 0, removed = 0;
+    ForEachRank(src, 0, src->Num, [&](char* rank) {
+        RawArray* bps = (RawArray*)(rank + 0x28);
+        int w = 0;
+        for (int b = 0; b < bps->Num; ++b) {
+            char* e = bps->Data + (size_t)b * 0x20;
+            if (!*(uint64_t*)e) { ++removed; continue; }
+            if (w != b) memcpy(bps->Data + (size_t)w * 0x20, e, 0x20);
+            ++w;
+        }
+        bps->Num = w;
+        int id = *(int*)(rank + 0x38);
+        if (gUsedIds.has(id) && nMap < 256) {
+            int nid = 1000000 + (int)((uint32_t)folder % 1000) * 1000 + (id % 1000 + 1000) % 1000;
+            while (gUsedIds.has(nid)) ++nid;
+            oldIds[nMap] = id; newIds[nMap] = nid; ++nMap;
+            *(int*)(rank + 0x38) = nid; id = nid;
+        }
+        gUsedIds.add(id);
+    });
+    if (nMap) ForEachRank(src, 0, src->Num, [&](char* rank) {
+        RawArray* need = (RawArray*)(rank + 0x68);
+        for (int k = 0; k < need->Num; ++k) {
+            int* p = (int*)(need->Data + (size_t)k * 4);
+            for (int m = 0; m < nMap; ++m) if (*p == oldIds[m]) { *p = newIds[m]; break; }
+        }
+    });
+    for (int m = 0; m < nMap; ++m) Log(L"    rango %d ocupado: ahora es %d", oldIds[m], newIds[m]);
+    if (removed) Log(L"    %d recompensas vacías quitadas", removed);
+}
+typedef void* (*ReallocFn)(void* self, void* ptr, size_t size, uint32_t align);
+// Lista nueva (GMalloc->Realloc(nullptr, ...)) con lo que tenía 'dst' más 'extra' elementos; el bloque antiguo NO se libera, por si
+// algo guardó punteros a las categorías oficiales.
+static bool GrowList(RawArray* dst, int extra) {
+    void* gmalloc = (void*)Q(gBase + kGMalloc);
+    if (!gmalloc) return false;
+    ReallocFn realloc_ = (ReallocFn)(*(void***)gmalloc)[0x20 / 8];
+    int newMax = dst->Num + extra;
+    char* block = (char*)realloc_(gmalloc, nullptr, (size_t)newMax * kTreeElem, 0);
+    if (!block) return false;
+    if (dst->Num) memcpy(block, dst->Data, (size_t)dst->Num * kTreeElem);
+    dst->Data = block; dst->Max = newMax;
+    return true;
+}
+static uint64_t ActivePlus() { uint64_t g = Globals(); uint64_t p = Q((void*)(g + 0x70)); return p ? p : Q((void*)(g + 0x68)); }
+// Añade las ramas de los mods como categorías de TechGame del Plus activo (una vez). Si después el Plus activo cambia (otro mapa con
+// su propio Plus), mueve las categorías de los mods al nuevo.
+static void InjectModBranches() {
+    uint64_t target = ActivePlus();
+    if (!target) return;
+    RawArray* dst = (RawArray*)(target + kGameTree);
+    if (gPlusMoved) {
+        if (target == gTreeTarget || !gModCatCount || !Readable((void*)gTreeTarget, kGameTree + 16)) return;
+        RawArray* old = (RawArray*)(gTreeTarget + kGameTree);
+        if (old->Num != gModCatStart + gModCatCount) return;
+        if (!GrowList(dst, gModCatCount)) return;
+        memcpy(dst->Data + (size_t)dst->Num * kTreeElem, old->Data + (size_t)gModCatStart * kTreeElem, (size_t)gModCatCount * kTreeElem);
+        old->Num = gModCatStart;
+        gModCatStart = dst->Num; dst->Num += gModCatCount; gTreeTarget = target;
+        Log(L"  árbol: categorías de los mods pasadas al nuevo PrimalGameDataPlus (%d)", gModCatCount);
+        return;
+    }
+    if (!gNumPlus) return;
+    gPlusMoved = true;
+    gUsedIds.n = 0;
+    ForEachRank(dst, 0, dst->Num, [&](char* rank) { gUsedIds.add(*(int*)(rank + 0x38)); });
+    int extra = 0;
+    for (int i = 0; i < gNumPlus; ++i) {
+        RawArray* s = (RawArray*)((char*)gPlus[i].cdo + kModTree);
+        if (!Readable(s, 16) || s->Num <= 0 || s->Num > 64) continue;
+        Log(L"  árbol: ramas de %s", gPlus[i].path);
+        CleanModBranches(s, gPlus[i].folder);
+        extra += s->Num;
+    }
+    if (!extra || !GrowList(dst, extra)) { Log(L"  árbol: no se añadió ninguna categoría"); return; }
+    gTreeTarget = target; gModCatStart = dst->Num;
+    for (int i = 0; i < gNumPlus; ++i) {
+        RawArray* src = (RawArray*)((char*)gPlus[i].cdo + kModTree);
+        if (!Readable(src, 16) || src->Num <= 0 || src->Num > 64 || dst->Num + src->Num > dst->Max) continue;
+        memcpy(dst->Data + (size_t)dst->Num * kTreeElem, src->Data, (size_t)src->Num * kTreeElem);
+        dst->Num += src->Num;
+        src->Num = 0;                    // las ramas pasan a ser del Plus activo: el objeto del mod ya no las destruye
+    }
+    gModCatCount = dst->Num - gModCatStart;
+    Log(L"  árbol: %d categorías de mods añadidas a TechGame (total %d)", gModCatCount, dst->Num);
+}
+// Enlaza EngramTechEntrie (+8) de cada recompensa con el engrama que la construcción creó en el PrimalGameData activo (+0x1068,
+// número en +0x1070; el campo +0x10 del rango queda en +0xAC del engrama). En las categorías de los mods se enlaza siempre (los
+// datos del juego pueden cambiar al cargar otra partida); en las oficiales solo si está vacío.
+static void LinkRewardEngrams() {
+    uint64_t g = Globals();
+    uint64_t gd = Q((void*)(g + 0x30)); if (!gd) gd = Q((void*)(g + 0x28));
+    uint64_t plus = ActivePlus();
+    if (!gd || !plus) return;
+    RawArray* eng = (RawArray*)(gd + 0x1068);
+    RawArray* cats = (RawArray*)(plus + kGameTree);
+    int linked = 0, missing = 0;
+    for (int c = 0; c < cats->Num; ++c) {
+        bool modCat = plus == gTreeTarget && c >= gModCatStart && c < gModCatStart + gModCatCount;
+        ForEachRank(cats, c, 1, [&](char* rank) {
+            int key = *(int*)(rank + 0x10);
+            RawArray* bps = (RawArray*)(rank + 0x28);
+            for (int b = 0; b < bps->Num; ++b) {
+                char* e = bps->Data + (size_t)b * 0x20;
+                uint64_t cls = *(uint64_t*)e;
+                if (!cls || (!modCat && *(uint64_t*)(e + 8))) continue;
+                uint64_t found = 0, byKey = 0;
+                for (int k = 0; k < eng->Num && !found; ++k) {
+                    uint64_t inst = *(uint64_t*)(eng->Data + (size_t)k * 8);
+                    if (!inst || *(int*)(inst + 0xAC) != key) continue;
+                    if (Q((void*)(inst + 0x10)) == cls) found = inst; else if (!byKey) byKey = inst;
+                }
+                if (!found) found = byKey;            // la clase puede venir sustituida por Remap_Engrams
+                if (found) { *(uint64_t*)(e + 8) = found; ++linked; }
+                else if (!*(uint64_t*)(e + 8)) ++missing;
+            }
+        });
+    }
+    if (linked || missing) Log(L"  árbol: %d recompensas enlazadas con su engrama%s", linked, missing ? L" (algunas sin engrama)" : L"");
+}
+typedef uint64_t (*TechInitFn)(void* gd, uint64_t a2, uint64_t a3, uint64_t a4);
+static TechInitFn gTechInitOrig = nullptr;
+static uint64_t HookTechInit(void* gd, uint64_t a2, uint64_t a3, uint64_t a4) {
+    bool willBuild = false;
+    __try {
+        willBuild = Readable(gd, 0x3C70) && *((char*)gd + 0x3C68) == 0;
+        if (willBuild) InjectModBranches();    // solo hace algo cuando los GameDataPlus ya se cargaron (dentro de LoadGameMods)
+    } __except (EXCEPTION_EXECUTE_HANDLER) { Log(L"  (error al añadir las ramas de los mods)"); }
+    uint64_t r = gTechInitOrig(gd, a2, a3, a4);
+    if (willBuild && gPlusMoved) {
+        __try { LinkRewardEngrams(); } __except (EXCEPTION_EXECUTE_HANDLER) { Log(L"  (error al enlazar los engramas de las recompensas)"); }
+    }
+    return r;
+}
+
+// ---------------- Gancho de LoadGameMods ----------------
+typedef uint64_t (*LoadModsFn)(void* self, uint64_t mods, uint64_t flag, uint64_t a4);
+static LoadModsFn gOriginal = nullptr;
+static uint64_t HookLoadMods(void* self, uint64_t a2, uint64_t a3, uint64_t a4) {
+    RawArray mine = { nullptr, 0, 0 }; bool useMine = false;
+    __try {
+        Log(L"carga de mods");
+        useMine = BuildModList((const RawArray*)a2, &mine);
+        PreloadModPlus();
+    } __except (EXCEPTION_EXECUTE_HANDLER) { Log(L"  (error al preparar la carga; se usa la lista del juego)"); useMine = false; }
+    InterlockedExchange(&gInLoadMods, 1);
+    uint64_t r = gOriginal(self, useMine ? (uint64_t)&mine : a2, a3, a4);
+    InterlockedExchange(&gInLoadMods, 0);
+    Log(L"  fin de la carga de mods (resultado %llu)", (unsigned long long)(r & 0xFF));
+    return r;
+}
+static bool InstallLoadModsHook() {
+    uint64_t* slot = (uint64_t*)(gBase + kLoadModsSlot);
+    if (*slot != (uint64_t)(gBase + kLoadMods)) { Log(L"la tabla virtual no apunta a LoadGameMods: no se toca"); return false; }
+    gOriginal = (LoadModsFn)(gBase + kLoadMods);
+    DWORD old; if (!VirtualProtect(slot, 8, PAGE_READWRITE, &old)) return false;
+    *slot = (uint64_t)&HookLoadMods;
+    VirtualProtect(slot, 8, old, &old);
+    return true;
+}
+
+static DWORD WINAPI Worker(LPVOID) {
+    wchar_t dir[MAX_PATH]; ExeDir(dir);
+    wchar_t saved[MAX_PATH]; swprintf_s(saved, L"%s\\..\\..\\Saved", dir); CreateDirectoryW(saved, nullptr);
+    wchar_t logDir[MAX_PATH]; swprintf_s(logDir, L"%s\\DNLModLoader", saved); CreateDirectoryW(logDir, nullptr);
+    wchar_t logPath[MAX_PATH]; swprintf_s(logPath, L"%s\\loader.log", logDir);
+    gLog = _wfsopen(logPath, L"a, ccs=UTF-8", _SH_DENYNO);   // compartido: se puede leer con el juego abierto
+    Log(L"=== DNL Mod Loader %s ===", kVersion);
+    auto nt = (IMAGE_NT_HEADERS64*)(gBase + ((IMAGE_DOS_HEADER*)gBase)->e_lfanew);
+    if (nt->FileHeader.TimeDateStamp != 0x5DC9271D) { Log(L"DNL.exe no es la versión analizada (marca %08X): no se cambia nada", nt->FileHeader.TimeDateStamp); return 0; }
+    // El código puede no estar aún en su forma final al cargarse este DLL: se reintenta cada 500 ms durante 2 minutos.
+    bool ok = CheckVersion();
+    for (int i = 0; !ok && i < 240; ++i) { Sleep(500); ok = CheckVersion(); }
+    if (!ok) { Log(L"el código de DNL.exe no es el esperado: no se cambia nada"); return 0; }
+    if (!PatchFolderFormats()) { Log(L"no se cambia nada"); return 0; }
+    bool nameFix = InstallNameFix();
+    bool tree = PatchJump(kTechInit, "488bc45553488d68a14881ecd8000000", (void*)&HookTechInit, 16, (void**)&gTechInitOrig);
+    bool loadMods = InstallLoadModsHook();
+    Log(L"listo: carpetas corregidas; nombre de los datos %s; árbol %s; carga de mods %s",
+        nameFix ? L"sí" : L"NO", tree ? L"sí" : L"NO", loadMods ? L"sí" : L"NO");
+    return 0;
+}
+
+BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID) {
+    if (reason == DLL_PROCESS_ATTACH) {
+        DisableThreadLibraryCalls(inst);
+        wchar_t exe[MAX_PATH]; GetModuleFileNameW(nullptr, exe, MAX_PATH);
+        const wchar_t* name = wcsrchr(exe, L'\\'); name = name ? name + 1 : exe;
+        if (_wcsicmp(name, L"DNL.exe") != 0) return TRUE;
+        wchar_t off[MAX_PATH]; wcscpy_s(off, exe); if (wchar_t* s = wcsrchr(off, L'\\')) wcscpy_s(s + 1, MAX_PATH - (s + 1 - off), L"DNLModLoader.disable");
+        if (GetFileAttributesW(off) != INVALID_FILE_ATTRIBUTES) return TRUE;
+        InitializeCriticalSection(&gLogLock);
+        gBase = (char*)GetModuleHandleW(nullptr);
+        if (HANDLE h = CreateThread(nullptr, 0, Worker, nullptr, 0, nullptr)) CloseHandle(h);
+    }
+    return TRUE;
+}

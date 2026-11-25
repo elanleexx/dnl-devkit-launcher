@@ -1,0 +1,27 @@
+# build output / salidas de compilación
+build/
+dist/
+__pycache__/
+*.pyc
+*.obj
+*.res
+*.pdb
+*.ilk
+*.map
+*.exp
+*.lib
+*.def
+*.bak
+
+# generated from the user's own DevKit / generadas desde el DevKit de cada usuario
+ReflectionPatch/libs/
+plugins/*/Binaries/
+
+# third-party programs: get_third_party.ps1 / programas de terceros
+third_party/
+umodel/
+
+# never commit / nunca subir
+Mods.db
+userdata/
+config.json

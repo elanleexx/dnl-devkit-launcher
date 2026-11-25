@@ -1,0 +1,3 @@
+# Keep every file byte-for-byte (the .cmd scripts need CRLF, the editor plugins read the .txt/.tsv data as is).
+# Guardar cada fichero tal cual, sin convertir finales de línea.
+* -text

@@ -1,0 +1,3 @@
+bpprep	spec:{WORK}\Staging\ShardPipeline\graphspec\anim__TheShard__Characters__Argonian__Argonian_AnimBp.tsv	/Game/TheShard/Characters/Argonian/Argonian_AnimBp	Argonian_AnimBp	
+bpprep	spec:{WORK}\Staging\ShardPipeline\graphspec\anim__TheShard__Characters__Goatman__Goatman_Aim_BP.tsv	/Game/TheShard/Characters/Goatman/Goatman_Aim_BP	Goatman_Aim_BP	
+bpprep	spec:{WORK}\Staging\ShardPipeline\graphspec\anim__TheShard__Characters__SkeletonLich__SkeletonLich_Anim_BP.tsv	/Game/TheShard/Characters/SkeletonLich/SkeletonLich_Anim_BP	SkeletonLich_Anim_BP	

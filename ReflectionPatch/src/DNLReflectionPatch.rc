@@ -1,0 +1,6 @@
+// Versión de API de módulo que el cargador de UE 4.5 lee del recurso RCDATA 191 (igual que los módulos oficiales: "0").
+LANGUAGE 0, 0
+191 RCDATA
+BEGIN
+    "0", 0x0000
+END

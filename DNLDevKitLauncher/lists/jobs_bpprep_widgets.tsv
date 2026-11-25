@@ -1,0 +1,4 @@
+bpprep	-	/Game/TheShard/CoreBlueprints/Structure/TransferNode/TeleportList	TeleportList	
+bpprep	-	/Game/TheShard/CoreBlueprints/Structure/TransferNode/TeleportPortalUI	TeleportPortalUI	
+bpprep	-	/Game/TheShard/UI/ActiveTipsBtn	ActiveTipsBtn	
+bpprep	-	/Game/TheShard/UI/InventoryActiveTipsInfoUI	InventoryActiveTipsInfoUI	
