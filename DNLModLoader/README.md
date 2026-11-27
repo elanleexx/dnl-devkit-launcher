@@ -241,3 +241,11 @@ Si el panel se prepara antes de que el cargador añada las ramas, copia una list
 
 - **Compilar:** `build.cmd` (VS2022, x64, runtime estático). Genera `src\version_exports.h` con `gen_exports.py` y produce `build\version.dll`.
 - **Probar fuera del juego:** `python -I test_forwarding.py` comprueba que las funciones reenviadas responden.
+
+## Versión 1.1 (27-nov-2026)
+
+**Problema:** con `ActiveMods` formado solo por mods con ID alto (por ejemplo, solo Community Fixes, `3846725168`), el mod no cargaba. El registro mostraba "listo" pero ninguna "carga de mods".
+
+**Causa:** en `0x1800F20` el juego lee `ActiveMods` y pide a la interfaz de mods (`IOnlineSubsystem` → `+0x48` → `+0x10`) la información de cada ID. Esa interfaz descarta los ID altos. Después, en `0x1801982` (`jle`, bytes `7E 20`), se salta tanto `0xE604D0` (copia de la lista global) como `GEngine->LoadGameMods` (`+0x210` = entrada `0x2EC4E70`) si la lista resultante está vacía. Con algún mod de ID bajo activo la lista no queda vacía, y por eso funcionaba junto a Arcane Magic o Draconic Weapons.
+
+**Cambio:** se anula ese salto (`90 90`) tras comprobar los bytes `7E 20 48 8D 55 C0 E8`. `HookLoadMods` devuelve 0 sin llamar al original si la lista del juego viene vacía y no hay nada que añadir, como hacía el juego. El registro termina con "solo ID altos sí".

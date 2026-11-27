@@ -1,4 +1,4 @@
-// DNL Mod Loader 1.0: repara la carga de mods del Dark and Light final (build 4388726, DNL.exe con marca de tiempo 5DC9271D).
+// DNL Mod Loader 1.1: repara la carga de mods del Dark and Light final (build 4388726, DNL.exe con marca de tiempo 5DC9271D).
 // Entra como version.dll (sus funciones se reenvían a la copia del sistema) y solo actúa dentro de DNL.exe.
 //
 // Qué arregla:
@@ -18,7 +18,7 @@
 #include <cwchar>
 #include "version_exports.h"
 
-static const wchar_t* kVersion = L"1.0";
+static const wchar_t* kVersion = L"1.1";
 static FILE* gLog = nullptr;
 static CRITICAL_SECTION gLogLock;
 static char* gBase = nullptr;
@@ -35,7 +35,8 @@ static void Log(const wchar_t* fmt, ...) {
 
 // ---------------- Direcciones del DNL.exe final (RVA) ----------------
 static const DWORD kLoadMods = 0x4E5010;         // UShooterEngine::LoadGameMods(const TArray<FModInfo>&, bool), virtual
-static const DWORD kLoadModsSlot = 0x2EC4E70;    // su entrada en la tabla virtual del motor
+static const DWORD kLoadModsSlot = 0x2EC4E70;    // su entrada en la tabla virtual del motor (+0x210)
+static const DWORD kLoadModsSkip = 0x1801982;    // "jle" que se salta GEngine->LoadGameMods si la lista filtrada del juego está vacía
 static const DWORD kLoadPackageAsync = 0xE3F720; // LoadPackageAsync(const FString& Name, ...)
 static const DWORD kTechInit = 0x2C28C0;         // construcción del árbol (rcx = PrimalGameData; marca en +0x3C68)
 static const DWORD kStaticLoadObject = 0xE9EC70;
@@ -409,6 +410,9 @@ static uint64_t HookLoadMods(void* self, uint64_t a2, uint64_t a3, uint64_t a4) 
         useMine = BuildModList((const RawArray*)a2, &mine);
         PreloadModPlus();
     } __except (EXCEPTION_EXECUTE_HANDLER) { Log(L"  (error al preparar la carga; se usa la lista del juego)"); useMine = false; }
+    // Con el salto anulado, el juego llega aquí también con la lista vacía: si no hay nada que añadir se hace lo de siempre (no cargar).
+    const RawArray* orig = (const RawArray*)a2;
+    if (!useMine && (!Readable(orig, sizeof(RawArray)) || orig->Num <= 0)) { Log(L"  ningún mod que cargar"); return 0; }
     InterlockedExchange(&gInLoadMods, 1);
     uint64_t r = gOriginal(self, useMine ? (uint64_t)&mine : a2, a3, a4);
     InterlockedExchange(&gInLoadMods, 0);
@@ -422,6 +426,17 @@ static bool InstallLoadModsHook() {
     DWORD old; if (!VirtualProtect(slot, 8, PAGE_READWRITE, &old)) return false;
     *slot = (uint64_t)&HookLoadMods;
     VirtualProtect(slot, 8, old, &old);
+    return true;
+}
+
+// Sin mods con ID bajo, la lista del juego llega vacía y no llama a LoadGameMods: se anula ese salto (7E 20 -> 90 90).
+static bool PatchEmptyListSkip() {
+    unsigned char* p = (unsigned char*)(gBase + kLoadModsSkip);
+    static const unsigned char expect[] = { 0x7E, 0x20, 0x48, 0x8D, 0x55, 0xC0, 0xE8 };
+    if (memcmp(p, expect, sizeof(expect)) != 0) { Log(L"el salto de la lista vacía no es el esperado: no se toca"); return false; }
+    DWORD old; if (!VirtualProtect(p, 2, PAGE_EXECUTE_READWRITE, &old)) return false;
+    p[0] = 0x90; p[1] = 0x90;
+    VirtualProtect(p, 2, old, &old); FlushInstructionCache(GetCurrentProcess(), p, 2);
     return true;
 }
 
@@ -442,8 +457,9 @@ static DWORD WINAPI Worker(LPVOID) {
     bool nameFix = InstallNameFix();
     bool tree = PatchJump(kTechInit, "488bc45553488d68a14881ecd8000000", (void*)&HookTechInit, 16, (void**)&gTechInitOrig);
     bool loadMods = InstallLoadModsHook();
-    Log(L"listo: carpetas corregidas; nombre de los datos %s; árbol %s; carga de mods %s",
-        nameFix ? L"sí" : L"NO", tree ? L"sí" : L"NO", loadMods ? L"sí" : L"NO");
+    bool onlyHigh = loadMods && PatchEmptyListSkip();
+    Log(L"listo: carpetas corregidas; nombre de los datos %s; árbol %s; carga de mods %s; solo ID altos %s",
+        nameFix ? L"sí" : L"NO", tree ? L"sí" : L"NO", loadMods ? L"sí" : L"NO", onlyHigh ? L"sí" : L"NO");
     return 0;
 }
 
