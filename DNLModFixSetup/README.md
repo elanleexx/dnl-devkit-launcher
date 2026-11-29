@@ -12,7 +12,7 @@
 ## Qué hace
 
 - **Busca el juego:** lee la carpeta de Steam en el registro, luego todas las bibliotecas de `libraryfolders.vdf`, y busca `appmanifest_529180.acf`. Si no lo encuentra, deja elegir la carpeta a mano.
-- **Comprueba la versión:** exige el `DNL.exe` final (marca de tiempo `5DC9271D`). Con otra versión no instala nada.
+- **Comprueba la versión:** exige el `DNL.exe` final (marca de tiempo `5DC9271D`) o, en un servidor dedicado sin `DNL.exe`, el `DNLServer.exe` final (`5DC92A95`). Con otra versión no instala nada.
 - **Respeta otros programas:** si ya hay un `version.dll` que no es suyo, no lo toca.
   - Reconoce el suyo por la información de versión («DNL Mod Loader»).
   - Las versiones de prueba anteriores a la 1.0 las reconoce por el texto de su registro.
@@ -20,6 +20,13 @@
 - **Desactivar** crea `DNLModLoader.disable` junto a `DNL.exe`; **Activar** lo borra.
 - **Permisos:** arranca sin permisos de administrador. Si Windows no deja escribir en la carpeta del juego, ofrece reiniciarse como administrador.
 - **Requisitos:** usa .NET Framework 4, que ya viene con Windows 10 y 11.
+
+## Servidor dedicado (1.2)
+
+- **Dónde:** también instala en la carpeta `DNL\Binaries\Win64` de un servidor dedicado que solo tiene `DNLServer.exe` (marca `5DC92A95`), por ejemplo el instalado con SteamCMD (app `630230`, que también busca solo).
+- **Por línea de comandos:** `DNLModFixSetup.exe --install --game "<carpeta Win64 del servidor>"` (y `--status`, `--uninstall`).
+- **Mods activos del servidor:** `ActiveMods=` en `[ServerSettings]` de `DNL\Saved\Config\WindowsServer\GameUserSettings.ini` (no el de `WindowsNoEditor`), o `?ActiveMods=` en la línea de arranque.
+- **Necesita el servidor cerrado** para instalar o quitar.
 
 ## Compilar
 

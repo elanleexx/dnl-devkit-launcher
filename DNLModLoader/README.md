@@ -46,6 +46,7 @@ Es la 0.6.5 sin los diagnósticos de investigación. La 0.6.5, con todos ellos, 
 
 ## Paso 2 (0.2): registro de la carga de mods (instalado el 21-nov-2026, resultado pendiente)
 
+La versión 0.1 se guardó en `D:\DarkandLightEditor\Staging\DNLModLoader_versions\version_0.1.dll`.
 
 **Resultado del 21-nov-2026, 17:09:** el juego arrancó y el usuario entró en el mundo, pero el gancho **no se instaló**. Al arrancar coincidía la comprobación de `0x4E55AA`, pero no las del prólogo de `0x4E4560` ni la de `0x690087`, aunque en el fichero esos bytes son los esperados. El cargador se detuvo por seguridad, como estaba previsto.
 
@@ -242,6 +243,7 @@ Si el panel se prepara antes de que el cargador añada las ramas, copia una list
 - **Compilar:** `build.cmd` (VS2022, x64, runtime estático). Genera `src\version_exports.h` con `gen_exports.py` y produce `build\version.dll`.
 - **Probar fuera del juego:** `python -I test_forwarding.py` comprueba que las funciones reenviadas responden.
 
+
 ## Versión 1.1 (27-nov-2026)
 
 **Problema:** con `ActiveMods` formado solo por mods con ID alto (por ejemplo, solo Community Fixes, `3846725168`), el mod no cargaba. El registro mostraba "listo" pero ninguna "carga de mods".
@@ -249,3 +251,26 @@ Si el panel se prepara antes de que el cargador añada las ramas, copia una list
 **Causa:** en `0x1800F20` el juego lee `ActiveMods` y pide a la interfaz de mods (`IOnlineSubsystem` → `+0x48` → `+0x10`) la información de cada ID. Esa interfaz descarta los ID altos. Después, en `0x1801982` (`jle`, bytes `7E 20`), se salta tanto `0xE604D0` (copia de la lista global) como `GEngine->LoadGameMods` (`+0x210` = entrada `0x2EC4E70`) si la lista resultante está vacía. Con algún mod de ID bajo activo la lista no queda vacía, y por eso funcionaba junto a Arcane Magic o Draconic Weapons.
 
 **Cambio:** se anula ese salto (`90 90`) tras comprobar los bytes `7E 20 48 8D 55 C0 E8`. `HookLoadMods` devuelve 0 sin llamar al original si la lista del juego viene vacía y no hay nada que añadir, como hacía el juego. El registro termina con "solo ID altos sí".
+
+## Versión 1.2 (29-nov-2026)
+
+**CF-017 de Community Fixes:** la piedra de revivir («Bola de Neutra») podía capturar a una mascota mientras el estanque la revivía; al soltarla, salía revivida al instante.
+
+- **Dónde:** `AShooterCharacter::SavePetParam` (RVA `0x4B1810`) valida la criatura objetivo (en `rsi`/`rax`) y devuelve códigos de error al cliente (llamada virtual `+0x1C8`). En `0x4B197F` comprueba `+0x16F0 & 0x200` (error `0x12`).
+- **Marca de reanimación:** `bIsReviveBusy` es el bit `0x2` del byte `+0x16FC` de `PrimalDinoCharacter`: lo pone `RevivePetFromRock` (`0x3D5812`, `or [rdi+16FC], 2`) y lo quita `UpdatePetShadow` (`0x3D4559`).
+- **Cambio:** tras comprobar los 18 bytes de `0x4B197F`, salto a un trampolín que primero prueba `[rax+16FC] & 2` y, si está, va al error 7 del juego (`0x4B18EE`); si no, repite la comprobación original (con la carga rip-relativa convertida en absoluta, `0x323D5B8`) y vuelve a `0x4B199B`/`0x4B18F9`.
+- **Dónde hace falta:** la captura se decide en el servidor: basta con el cargador en el servidor o en el anfitrión de la partida.
+- Registro: «captura en el estanque bloqueada».
+
+
+### Servidor dedicado (DNLServer.exe), también en la 1.2
+
+`DNLServer.exe` (marca `5DC92A95`) es un ejecutable compilado aparte, no un lanzador de `DNL.exe`: las direcciones cambian y algunas funciones están compiladas de otra forma. El cargador elige su tabla de direcciones por el nombre del ejecutable (`kGame` / `kServer` en `src\loader.cpp`).
+
+- **Cómo se buscaron:** `tools\map_server.py` empareja funciones enteras (`.pdata`) con los desplazamientos relativos como comodines; `map_server2.py` busca ventanas de bytes alrededor de cada punto; `map_server3/4/5.py` resuelven los difíciles (textos, llamadas a `StaticLoadObject`, prólogo de `TechInit`, salto de lista vacía, `bIsReviveBusy`). `tools\check_tables.py` repite sin ejecutar nada cada comprobación de bytes del cargador en los dos ejecutables (38 comprobaciones, 0 fallos).
+- **Diferencias del servidor:** `TechInit` en `0x3293E0` con otro prólogo (19 bytes movidos al trampolín); el salto de lista vacía es `jle` en `0x167CAD1` (`7E 71`); los campos de `PrimalDinoCharacter` están `0xC0` más adelante (`+0x17B0` y `bIsReviveBusy` en `+0x17BC`); la clase `UObject` se busca desde la clase del motor (sin dirección fija).
+- **Mods activos:** además de `[ServerSettings] ActiveMods` de `GameUserSettings.ini`, se leen `ActiveMods=` de la línea de comandos (`?ActiveMods=1,2` o `-ActiveMods=1,2`), sin repetir.
+- **Instalador:** acepta una carpeta `DNL\Binaries\Win64` con solo `DNLServer.exe` (servidor instalado con SteamCMD, app `630230`), comprueba su marca y no instala si el juego o el servidor están abiertos. Por línea de comandos: `DNLModFixSetup.exe --install --game "<carpeta Win64 del servidor>"`.
+- **Prueba con DNLServer.exe (29-nov, servidor local en el mapa principal):** se aplican todos los parches. Dos diferencias con el juego:
+  - El servidor lee **`Saved\Config\WindowsServer\GameUserSettings.ini`** (no `WindowsNoEditor`): el cargador lee la carpeta de cada ejecutable (`cfg` en la tabla). Hay que poner `ActiveMods=` en `[ServerSettings]` de ese fichero o en la línea de comandos.
+  - El servidor **no quita** los mods con ID alto de su lista (registro: «en la lista del juego: 3846725168»), pero forma igual mal el nombre del paquete de datos (`/Game/Mods/1373745216/CF_PrimalGameData_BP`). El cargador corrige ahora también el nombre de los mods con ID alto que ya están en la lista → `/Game/Mods/-448242128/CF_PrimalGameData_BP`.

@@ -1,5 +1,7 @@
-// DNL Mod Loader 1.1: repara la carga de mods del Dark and Light final (build 4388726, DNL.exe con marca de tiempo 5DC9271D).
-// Entra como version.dll (sus funciones se reenvían a la copia del sistema) y solo actúa dentro de DNL.exe.
+// DNL Mod Loader 1.2: repara la carga de mods del Dark and Light final (build 4388726): el juego (DNL.exe, marca 5DC9271D) y el
+// servidor dedicado (DNLServer.exe, marca 5DC92A95). Entra como version.dll (sus funciones se reenvían a la copia del sistema) y
+// solo actúa dentro de esos dos ejecutables, con una tabla de direcciones para cada uno (las del servidor salen de
+// tools\map_server*.py, que las busca comparando el código con el de DNL.exe).
 //
 // Qué arregla:
 //  1. Mods con ID de Workshop >= 2^31: el juego los descarta antes de UShooterEngine::LoadGameMods. El cargador los añade a la lista
@@ -18,7 +20,7 @@
 #include <cwchar>
 #include "version_exports.h"
 
-static const wchar_t* kVersion = L"1.1";
+static const wchar_t* kVersion = L"1.2";
 static FILE* gLog = nullptr;
 static CRITICAL_SECTION gLogLock;
 static char* gBase = nullptr;
@@ -33,14 +35,33 @@ static void Log(const wchar_t* fmt, ...) {
     LeaveCriticalSection(&gLogLock);
 }
 
-// ---------------- Direcciones del DNL.exe final (RVA) ----------------
-static const DWORD kLoadMods = 0x4E5010;         // UShooterEngine::LoadGameMods(const TArray<FModInfo>&, bool), virtual
-static const DWORD kLoadModsSlot = 0x2EC4E70;    // su entrada en la tabla virtual del motor (+0x210)
-static const DWORD kLoadModsSkip = 0x1801982;    // "jle" que se salta GEngine->LoadGameMods si la lista filtrada del juego está vacía
-static const DWORD kLoadPackageAsync = 0xE3F720; // LoadPackageAsync(const FString& Name, ...)
-static const DWORD kTechInit = 0x2C28C0;         // construcción del árbol (rcx = PrimalGameData; marca en +0x3C68)
-static const DWORD kStaticLoadObject = 0xE9EC70;
-static const DWORD kGEngine = 0x329A698, kGMalloc = 0x327DA90, kObjectClass = 0x3331DD0;
+// ---------------- Direcciones (RVA) de cada ejecutable ----------------
+struct Addrs {
+    const wchar_t* exe; DWORD stamp;
+    const wchar_t* cfg;      // carpeta de Saved\Config con su GameUserSettings.ini (el servidor dedicado usa la suya)
+    DWORD loadMods;         // UShooterEngine::LoadGameMods(const TArray<FModInfo>&, bool), virtual
+    DWORD loadModsSlot;      // su entrada en la tabla virtual del motor (+0x210)
+    DWORD loadModsSkip;      // "jle" que se salta GEngine->LoadGameMods si la lista filtrada del juego está vacía
+    const char* skipHex;     // bytes esperados ahí (los 2 primeros son el jle que se anula)
+    DWORD loadPackageAsync;  // LoadPackageAsync(const FString& Name, ...)
+    DWORD techInit;          // construcción del árbol (rcx = PrimalGameData; marca en +0x3C68)
+    const char* techInitHex; int techInitStolen;   // prólogo que se mueve al trampolín (sin direcciones relativas)
+    DWORD staticLoadObject, gEngine, gMalloc;
+    DWORD objectClass;       // UObject::StaticClass; 0 = se busca desde la clase del motor
+    DWORD probe;             // comprobación extra de versión ("lea rdx, [rip+...]")
+    DWORD fmt[4];            // "%s/Mods/%lld" x2, "/Game/Mods/%lld" x2
+    DWORD savePetCheck, savePetErr7, savePetErr, savePetOk, petErrGlobal;   // ver PatchReviveCapture
+    DWORD dinoFlagsOff, reviveBusyOff;   // PrimalDinoCharacter: marca 0x200 de la comprobación original y bIsReviveBusy (bit 2)
+};
+static const Addrs kGame = { L"DNL.exe", 0x5DC9271D, L"WindowsNoEditor",
+    0x4E5010, 0x2EC4E70, 0x1801982, "7e20488d55c0e8", 0xE3F720, 0x2C28C0, "488bc45553488d68a14881ecd8000000", 16,
+    0xE9EC70, 0x329A698, 0x327DA90, 0x3331DD0, 0x4E55AA, { 0x28C53E8, 0x28C5418, 0x28C5438, 0x28C5320 },
+    0x4B197F, 0x4B18EE, 0x4B18F9, 0x4B199B, 0x323D5B8, 0x16F0, 0x16FC };
+static const Addrs kServer = { L"DNLServer.exe", 0x5DC92A95, L"WindowsServer",
+    0x54EAE0, 0x2A69E48, 0x167CAD1, "7e718b35", 0xE8B0C0, 0x3293E0, "4c8bdc5553498dab18fbffff4881ecd8050000", 19,
+    0xEE8910, 0x2E03478, 0x2DE6898, 0, 0x54F07A, { 0x2606EA8, 0x2606EE8, 0x2606F10, 0x26071D0 },
+    0x51D26F, 0x51D1DE, 0x51D1E9, 0x51D28B, 0x2DA65B8, 0x17B0, 0x17BC };
+static const Addrs* A = nullptr;
 
 // ---------------- Utilidades ----------------
 struct RawArray { char* Data; int32_t Num; int32_t Max; };
@@ -52,13 +73,13 @@ static bool Readable(const void* p, size_t n) {
     return (const char*)p + n <= (const char*)m.BaseAddress + m.RegionSize;
 }
 static uint64_t Q(const void* p) { return Readable(p, 8) ? *(const uint64_t*)p : 0; }
-static uint64_t Globals() { return Q((void*)(Q(gBase + kGEngine) + 0x1D0)); }     // UPrimalGlobals
+static uint64_t Globals() { return Q((void*)(Q(gBase + A->gEngine) + 0x1D0)); }     // UPrimalGlobals
 static void ExeDir(wchar_t* out) { GetModuleFileNameW(nullptr, out, MAX_PATH); if (wchar_t* s = wcsrchr(out, L'\\')) *s = 0; }
 
 static bool CheckVersion() {
     struct Probe { DWORD rva; const char* hex; };
-    static const Probe probes[] = {
-        { 0x4E55AA, "488d15" }, { kLoadMods, "4c8bdc4588431849895310554157498dab28feffff4881ec" },
+    const Probe probes[] = {
+        { A->probe, "488d15" }, { A->loadMods, "4c8bdc4588431849895310554157498dab28feffff4881ec" },
     };
     for (const Probe& p : probes) { unsigned char w[64]; int n = HexToBytes(p.hex, w); if (memcmp(gBase + p.rva, w, n) != 0) return false; }
     return true;
@@ -88,11 +109,23 @@ static bool PatchJump(DWORD rva, const char* expectedHex, void* target, int stol
 static const int kModInfoSize = 0x30;   // FModInfo: ID (uint64) en +0; el resto queda a cero
 static int ReadActiveMods(uint64_t* out, int maxIds) {
     wchar_t ini[MAX_PATH]; ExeDir(ini);
-    wcscat_s(ini, L"\\..\\..\\Saved\\Config\\WindowsNoEditor\\GameUserSettings.ini");
+    wcscat_s(ini, L"\\..\\..\\Saved\\Config\\"); wcscat_s(ini, A->cfg); wcscat_s(ini, L"\\GameUserSettings.ini");
     wchar_t buf[4096] = { 0 };
     GetPrivateProfileStringW(L"ServerSettings", L"ActiveMods", L"", buf, 4096, ini);
+    // Servidores dedicados: también "?ActiveMods=1,2" o "-ActiveMods=1,2" en la línea de comandos (se suman a los del .ini).
+    if (const wchar_t* cl = GetCommandLineW()) {
+        for (const wchar_t* p = cl; (p = wcsstr(p, L"ActiveMods=")) != nullptr; ) {
+            p += 11; size_t len = wcslen(buf);
+            if (len && len < 4000) wcscat_s(buf, L",");
+            for (size_t k = wcslen(buf); k < 4090 && ((*p >= L'0' && *p <= L'9') || *p == L','); ++p) { buf[k++] = *p; buf[k] = 0; }
+        }
+    }
     int n = 0; wchar_t* ctx = nullptr;
-    for (wchar_t* tok = wcstok_s(buf, L", ", &ctx); tok && n < maxIds; tok = wcstok_s(nullptr, L", ", &ctx)) out[n++] = _wcstoui64(tok, nullptr, 10);
+    for (wchar_t* tok = wcstok_s(buf, L", ", &ctx); tok && n < maxIds; tok = wcstok_s(nullptr, L", ", &ctx)) {
+        uint64_t id = _wcstoui64(tok, nullptr, 10); bool dup = false;
+        for (int i = 0; i < n; ++i) if (out[i] == id) dup = true;
+        if (id && !dup) out[n++] = id;
+    }
     return n;
 }
 static bool ModFolderReady(long long folder) {
@@ -105,6 +138,7 @@ static long long gAdded[16]; static volatile LONG gNumAdded = 0;   // carpetas (
 static bool BuildModList(const RawArray* orig, RawArray* mine) {
     uint64_t active[64]; int na = ReadActiveMods(active, 64);
     int origNum = (orig && orig->Num > 0 && orig->Num < 1000) ? orig->Num : 0;
+    for (int k = 0; k < origNum && k < 16; ++k) Log(L"  en la lista del juego: %llu", (unsigned long long)Q(orig->Data + k * kModInfoSize));
     uint64_t add[64]; int nadd = 0;
     gNumAdded = 0;
     for (int i = 0; i < na; ++i) {
@@ -112,13 +146,14 @@ static bool BuildModList(const RawArray* orig, RawArray* mine) {
         uint32_t low = (uint32_t)active[i]; bool present = false;
         for (int k = 0; k < origNum; ++k) if ((uint32_t)Q(orig->Data + k * kModInfoSize) == low) present = true;
         long long folder = (long long)(int32_t)low;
-        if (present) continue;
+        // Ya en la lista (el servidor dedicado no los quita): no se añade, pero su nombre de datos también se corrige.
+        if (present) { if (gNumAdded < 16 && ModFolderReady(folder)) gAdded[gNumAdded++] = folder; continue; }
         if (!ModFolderReady(folder)) { Log(L"  mod %llu: no está instalado (falta Content\\Mods\\%lld\\modmeta.info)", (unsigned long long)active[i], folder); continue; }
         add[nadd++] = active[i];
         if (gNumAdded < 16) gAdded[gNumAdded++] = folder;
         Log(L"  mod %llu: añadido a la carga (carpeta %lld)", (unsigned long long)active[i], folder);
     }
-    if (!nadd) return false;
+    if (!nadd) return false;   // sin nada que añadir se usa la lista del juego (gAdded puede tener los ya presentes)
     int total = origNum + nadd;
     char* data = (char*)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, (size_t)total * kModInfoSize);
     if (!data) return false;
@@ -131,9 +166,9 @@ static bool BuildModList(const RawArray* orig, RawArray* mine) {
 // Formatos de carpeta que solo usa LoadGameMods: "%lld" -> "%d" (idéntico para ID bajos; carpeta real para los altos).
 static bool PatchFolderFormats() {
     struct FormatPatch { DWORD rva; const wchar_t* expected; const wchar_t* replacement; };
-    static const FormatPatch formats[] = {
-        { 0x28C53E8, L"%s/Mods/%lld", L"%s/Mods/%d" }, { 0x28C5418, L"%s/Mods/%lld", L"%s/Mods/%d" },
-        { 0x28C5438, L"/Game/Mods/%lld", L"/Game/Mods/%d" }, { 0x28C5320, L"/Game/Mods/%lld", L"/Game/Mods/%d" },
+    const FormatPatch formats[] = {
+        { A->fmt[0], L"%s/Mods/%lld", L"%s/Mods/%d" }, { A->fmt[1], L"%s/Mods/%lld", L"%s/Mods/%d" },
+        { A->fmt[2], L"/Game/Mods/%lld", L"/Game/Mods/%d" }, { A->fmt[3], L"/Game/Mods/%lld", L"/Game/Mods/%d" },
     };
     for (const FormatPatch& p : formats)
         if (wcscmp((const wchar_t*)(gBase + p.rva), p.expected) != 0) { Log(L"  el texto en %X no es el esperado", p.rva); return false; }
@@ -157,6 +192,7 @@ static void* FixPackageName(void* nameArg) {
         if (!Readable(n, 16) || !n->Data || n->Num <= 1 || n->Num > 400 || !Readable(n->Data, n->Num * 2)) return nullptr;
         if (wcsncmp(n->Data, L"/Game/Mods/", 11) != 0) return nullptr;
         const wchar_t* base = wcsrchr(n->Data, L'/') + 1;
+        static int seen = 0; if (seen++ < 8) Log(L"  paquete pedido: %.200s", n->Data);
         wchar_t exe[MAX_PATH]; ExeDir(exe);
         for (LONG i = 0; i < gNumAdded; ++i) {
             wchar_t f[MAX_PATH]; swprintf_s(f, L"%s\\..\\..\\Content\\Mods\\%lld\\%s.uasset", exe, gAdded[i], base);
@@ -187,7 +223,7 @@ static bool InstallNameFix() {
     if (!stub) return false;
     memcpy(stub, code, sizeof code);
     *(void**)(stub + 40) = (void*)&FixPackageName;
-    return PatchJump(kLoadPackageAsync, "48895c2408488974241048897c2420", stub, 15, (void**)(stub + 48));
+    return PatchJump(A->loadPackageAsync, "48895c2408488974241048897c2420", stub, 15, (void**)(stub + 48));
 }
 
 // ---------------- 2. Árbol tecnológico ----------------
@@ -218,9 +254,9 @@ static void FindPlusFiles(const wchar_t* dir, const wchar_t* rel, wchar_t found[
     FindClose(h);
 }
 static void* UObjectClass() {
-    void* c = (void*)Q(gBase + kObjectClass);
+    void* c = A->objectClass ? (void*)Q(gBase + A->objectClass) : nullptr;
     if (c) return c;
-    uint64_t cls = Q((void*)(Q(gBase + kGEngine) + 0x10));
+    uint64_t cls = Q((void*)(Q(gBase + A->gEngine) + 0x10));
     while (cls && Q((void*)(cls + 0x30))) cls = Q((void*)(cls + 0x30));
     return (void*)cls;
 }
@@ -232,7 +268,7 @@ static void PreloadModPlus() {
     uint64_t active[64]; int na = ReadActiveMods(active, 64);
     wchar_t exe[MAX_PATH]; ExeDir(exe);
     void* objCls = UObjectClass();
-    StaticLoadObjectFn load = (StaticLoadObjectFn)(gBase + kStaticLoadObject);
+    StaticLoadObjectFn load = (StaticLoadObjectFn)(gBase + A->staticLoadObject);
     for (int i = 0; i < na && gNumPlus < 32; ++i) {
         long long folder = (long long)(int32_t)(uint32_t)active[i];
         wchar_t dir[MAX_PATH]; swprintf_s(dir, L"%s\\..\\..\\Content\\Mods\\%lld", exe, folder);
@@ -299,7 +335,7 @@ typedef void* (*ReallocFn)(void* self, void* ptr, size_t size, uint32_t align);
 // Lista nueva (GMalloc->Realloc(nullptr, ...)) con lo que tenía 'dst' más 'extra' elementos; el bloque antiguo NO se libera, por si
 // algo guardó punteros a las categorías oficiales.
 static bool GrowList(RawArray* dst, int extra) {
-    void* gmalloc = (void*)Q(gBase + kGMalloc);
+    void* gmalloc = (void*)Q(gBase + A->gMalloc);
     if (!gmalloc) return false;
     ReallocFn realloc_ = (ReallocFn)(*(void***)gmalloc)[0x20 / 8];
     int newMax = dst->Num + extra;
@@ -420,23 +456,54 @@ static uint64_t HookLoadMods(void* self, uint64_t a2, uint64_t a3, uint64_t a4) 
     return r;
 }
 static bool InstallLoadModsHook() {
-    uint64_t* slot = (uint64_t*)(gBase + kLoadModsSlot);
-    if (*slot != (uint64_t)(gBase + kLoadMods)) { Log(L"la tabla virtual no apunta a LoadGameMods: no se toca"); return false; }
-    gOriginal = (LoadModsFn)(gBase + kLoadMods);
+    uint64_t* slot = (uint64_t*)(gBase + A->loadModsSlot);
+    if (*slot != (uint64_t)(gBase + A->loadMods)) { Log(L"la tabla virtual no apunta a LoadGameMods: no se toca"); return false; }
+    gOriginal = (LoadModsFn)(gBase + A->loadMods);
     DWORD old; if (!VirtualProtect(slot, 8, PAGE_READWRITE, &old)) return false;
     *slot = (uint64_t)&HookLoadMods;
     VirtualProtect(slot, 8, old, &old);
     return true;
 }
 
-// Sin mods con ID bajo, la lista del juego llega vacía y no llama a LoadGameMods: se anula ese salto (7E 20 -> 90 90).
+// Sin mods con ID bajo, la lista del juego llega vacía y no llama a LoadGameMods: se anula ese salto (jle rel8 -> 90 90).
 static bool PatchEmptyListSkip() {
-    unsigned char* p = (unsigned char*)(gBase + kLoadModsSkip);
-    static const unsigned char expect[] = { 0x7E, 0x20, 0x48, 0x8D, 0x55, 0xC0, 0xE8 };
-    if (memcmp(p, expect, sizeof(expect)) != 0) { Log(L"el salto de la lista vacía no es el esperado: no se toca"); return false; }
+    unsigned char* p = (unsigned char*)(gBase + A->loadModsSkip);
+    unsigned char expect[16]; int ne = HexToBytes(A->skipHex, expect);
+    if (memcmp(p, expect, ne) != 0) { Log(L"el salto de la lista vacía no es el esperado: no se toca"); return false; }
     DWORD old; if (!VirtualProtect(p, 2, PAGE_EXECUTE_READWRITE, &old)) return false;
     p[0] = 0x90; p[1] = 0x90;
     VirtualProtect(p, 2, old, &old); FlushInstructionCache(GetCurrentProcess(), p, 2);
+    return true;
+}
+
+// Community Fixes CF-017 (1.2): la piedra de revivir («Bola de Neutra») podía capturar a una mascota mientras el estanque la revive
+// (la mascota reaparecía revivida al instante al soltarla). En AShooterCharacter::SavePetParam (RVA 0x4B1810) la criatura objetivo
+// está en rax en 0x4B197F, donde el juego ya comprueba otra marca (+0x16F0 & 0x200, error 0x12). Se añade antes: si la criatura
+// tiene bIsReviveBusy (+0x16FC & 2; lo pone RevivePetFromRock y lo quita UpdatePetShadow), se rechaza con el error 7 del juego.
+// En el servidor los campos de la criatura están 0xC0 más adelante (+0x17B0 / +0x17BC): van en la tabla de direcciones.
+static bool PatchReviveCapture() {
+    unsigned char* p = (unsigned char*)(gBase + A->savePetCheck);
+    const uint8_t fl0 = (uint8_t)A->dinoFlagsOff, fl1 = (uint8_t)(A->dinoFlagsOff >> 8);
+    const int32_t disp = (int32_t)(A->petErrGlobal - (A->savePetCheck + 18));   // mov eax,[rip+disp] termina en +18
+    unsigned char expect[18] = { 0xF7,0x80,fl0,fl1,0x00,0x00,0x00,0x02,0x00,0x00, 0x74,0x10, 0x8B,0x05 };
+    memcpy(expect + 14, &disp, 4);
+    if (memcmp(p, expect, sizeof(expect)) != 0) { Log(L"captura en el estanque: bytes inesperados, no se toca"); return false; }
+    unsigned char* t = (unsigned char*)VirtualAlloc(nullptr, 128, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+    if (!t) return false;
+    int n = 0;
+    auto absjmp = [&](DWORD rva) { t[n++] = 0xFF; t[n++] = 0x25; *(uint32_t*)(t + n) = 0; n += 4; *(uint64_t*)(t + n) = (uint64_t)(gBase + rva); n += 8; };
+    const unsigned char a[] = { 0xF6,0x80,(uint8_t)A->reviveBusyOff,(uint8_t)(A->reviveBusyOff >> 8),0x00,0x00,0x02, 0x74,0x0E };
+    memcpy(t + n, a, sizeof(a)); n += sizeof(a);                                                                           // test byte [rax+busy],2 ; jz +14
+    absjmp(A->savePetErr7);                                                                                                 // reviviendo: error 7
+    const unsigned char b[] = { 0xF7,0x80,fl0,fl1,0x00,0x00,0x00,0x02,0x00,0x00, 0x74,0x1C }; memcpy(t + n, b, sizeof(b)); n += sizeof(b);   // original
+    t[n++] = 0xA1; *(uint64_t*)(t + n) = (uint64_t)(gBase + A->petErrGlobal); n += 8;                                      // mov eax,[abs] (era rip-relativo)
+    const unsigned char c[] = { 0xB9,0x12,0x00,0x00,0x00 }; memcpy(t + n, c, sizeof(c)); n += sizeof(c);                    // mov ecx,0x12
+    absjmp(A->savePetErr);
+    absjmp(A->savePetOk);                                                                                                   // jz original
+    DWORD old; if (!VirtualProtect(p, sizeof(expect), PAGE_EXECUTE_READWRITE, &old)) return false;
+    p[0] = 0xFF; p[1] = 0x25; *(uint32_t*)(p + 2) = 0; *(uint64_t*)(p + 6) = (uint64_t)t;
+    for (size_t i = 14; i < sizeof(expect); ++i) p[i] = 0xCC;
+    VirtualProtect(p, sizeof(expect), old, &old); FlushInstructionCache(GetCurrentProcess(), p, sizeof(expect));
     return true;
 }
 
@@ -448,18 +515,20 @@ static DWORD WINAPI Worker(LPVOID) {
     gLog = _wfsopen(logPath, L"a, ccs=UTF-8", _SH_DENYNO);   // compartido: se puede leer con el juego abierto
     Log(L"=== DNL Mod Loader %s ===", kVersion);
     auto nt = (IMAGE_NT_HEADERS64*)(gBase + ((IMAGE_DOS_HEADER*)gBase)->e_lfanew);
-    if (nt->FileHeader.TimeDateStamp != 0x5DC9271D) { Log(L"DNL.exe no es la versión analizada (marca %08X): no se cambia nada", nt->FileHeader.TimeDateStamp); return 0; }
+    Log(L"ejecutable: %s", A->exe);
+    if (nt->FileHeader.TimeDateStamp != A->stamp) { Log(L"%s no es la versión analizada (marca %08X): no se cambia nada", A->exe, nt->FileHeader.TimeDateStamp); return 0; }
     // El código puede no estar aún en su forma final al cargarse este DLL: se reintenta cada 500 ms durante 2 minutos.
     bool ok = CheckVersion();
     for (int i = 0; !ok && i < 240; ++i) { Sleep(500); ok = CheckVersion(); }
-    if (!ok) { Log(L"el código de DNL.exe no es el esperado: no se cambia nada"); return 0; }
+    if (!ok) { Log(L"el código de %s no es el esperado: no se cambia nada", A->exe); return 0; }
     if (!PatchFolderFormats()) { Log(L"no se cambia nada"); return 0; }
     bool nameFix = InstallNameFix();
-    bool tree = PatchJump(kTechInit, "488bc45553488d68a14881ecd8000000", (void*)&HookTechInit, 16, (void**)&gTechInitOrig);
+    bool tree = PatchJump(A->techInit, A->techInitHex, (void*)&HookTechInit, A->techInitStolen, (void**)&gTechInitOrig);
     bool loadMods = InstallLoadModsHook();
     bool onlyHigh = loadMods && PatchEmptyListSkip();
-    Log(L"listo: carpetas corregidas; nombre de los datos %s; árbol %s; carga de mods %s; solo ID altos %s",
-        nameFix ? L"sí" : L"NO", tree ? L"sí" : L"NO", loadMods ? L"sí" : L"NO", onlyHigh ? L"sí" : L"NO");
+    bool revive = PatchReviveCapture();
+    Log(L"listo: carpetas corregidas; nombre de los datos %s; árbol %s; carga de mods %s; solo ID altos %s; captura en el estanque %s",
+        nameFix ? L"sí" : L"NO", tree ? L"sí" : L"NO", loadMods ? L"sí" : L"NO", onlyHigh ? L"sí" : L"NO", revive ? L"bloqueada" : L"NO");
     return 0;
 }
 
@@ -468,7 +537,9 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID) {
         DisableThreadLibraryCalls(inst);
         wchar_t exe[MAX_PATH]; GetModuleFileNameW(nullptr, exe, MAX_PATH);
         const wchar_t* name = wcsrchr(exe, L'\\'); name = name ? name + 1 : exe;
-        if (_wcsicmp(name, L"DNL.exe") != 0) return TRUE;
+        if (_wcsicmp(name, kGame.exe) == 0) A = &kGame;
+        else if (_wcsicmp(name, kServer.exe) == 0) A = &kServer;
+        else return TRUE;
         wchar_t off[MAX_PATH]; wcscpy_s(off, exe); if (wchar_t* s = wcsrchr(off, L'\\')) wcscpy_s(s + 1, MAX_PATH - (s + 1 - off), L"DNLModLoader.disable");
         if (GetFileAttributesW(off) != INVALID_FILE_ATTRIBUTES) return TRUE;
         InitializeCriticalSection(&gLogLock);

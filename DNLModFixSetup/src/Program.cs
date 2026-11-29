@@ -34,28 +34,34 @@ namespace DNLModFixSetup
     class Game
     {
         public const uint FinalTimestamp = 0x5DC9271D;   // DNL.exe de la versión final (build 4388726)
+        public const uint ServerTimestamp = 0x5DC92A95;  // DNLServer.exe de la misma versión (servidor dedicado)
         public const string ProductName = "DNL Mod Loader";
-        public string Win64;                              // ...\Dark and Light\DNL\Binaries\Win64
+        public string Win64;                              // ...\Dark and Light\DNL\Binaries\Win64 (juego o servidor dedicado)
 
-        public string Exe { get { return Path.Combine(Win64, "DNL.exe"); } }
+        // El juego trae los dos ejecutables; un servidor dedicado instalado con SteamCMD solo DNLServer.exe.
+        public static bool HasExe(string dir) { return dir != null && (File.Exists(Path.Combine(dir, "DNL.exe")) || File.Exists(Path.Combine(dir, "DNLServer.exe"))); }
+        public string Exe { get { var g = Path.Combine(Win64, "DNL.exe"); return File.Exists(g) ? g : Path.Combine(Win64, "DNLServer.exe"); } }
+        public bool IsServerOnly { get { return Win64 != null && !File.Exists(Path.Combine(Win64, "DNL.exe")); } }
         public string Dll { get { return Path.Combine(Win64, "version.dll"); } }
         public string DisableFlag { get { return Path.Combine(Win64, "DNLModLoader.disable"); } }
         public string LogFile { get { return Path.GetFullPath(Path.Combine(Win64, @"..\..\Saved\DNLModLoader\loader.log")); } }
 
         public static string Find()
         {
-            foreach (var lib in SteamLibraries())
-            {
-                var acf = Path.Combine(lib, "steamapps", "appmanifest_529180.acf");
-                string dir = "Dark and Light";
-                if (File.Exists(acf))
+            // Primero el juego (529180); si no está, el servidor dedicado de Steam (630230).
+            foreach (var app in new[] { new[] { "529180", "Dark and Light" }, new[] { "630230", "Dark and Light Dedicated Server" } })
+                foreach (var lib in SteamLibraries())
                 {
-                    var m = Regex.Match(File.ReadAllText(acf), "\"installdir\"\\s+\"([^\"]+)\"");
-                    if (m.Success) dir = m.Groups[1].Value;
+                    var acf = Path.Combine(lib, "steamapps", "appmanifest_" + app[0] + ".acf");
+                    string dir = app[1];
+                    if (File.Exists(acf))
+                    {
+                        var m = Regex.Match(File.ReadAllText(acf), "\"installdir\"\\s+\"([^\"]+)\"");
+                        if (m.Success) dir = m.Groups[1].Value;
+                    }
+                    var win64 = Path.Combine(lib, "steamapps", "common", dir, "DNL", "Binaries", "Win64");
+                    if (HasExe(win64)) return win64;
                 }
-                var win64 = Path.Combine(lib, "steamapps", "common", dir, "DNL", "Binaries", "Win64");
-                if (File.Exists(Path.Combine(win64, "DNL.exe"))) return win64;
-            }
             return null;
         }
 
@@ -121,7 +127,7 @@ namespace DNLModFixSetup
             detail = "";
             if (Win64 == null || !File.Exists(Exe)) return State.NoGame;
             uint ts = PeTimestamp(Exe);
-            if (ts != FinalTimestamp) { detail = ts.ToString("X8"); return State.WrongVersion; }
+            if (ts != (IsServerOnly ? ServerTimestamp : FinalTimestamp)) { detail = Path.GetFileName(Exe) + " " + ts.ToString("X8"); return State.WrongVersion; }
             if (!File.Exists(Dll)) return State.NotInstalled;
             bool ours; var v = DllVersion(Dll, out ours);
             if (!ours) return State.Foreign;
@@ -130,14 +136,14 @@ namespace DNLModFixSetup
             return v < Bundled() ? State.Outdated : State.Installed;
         }
 
-        public static bool GameRunning() { return Process.GetProcessesByName("DNL").Length > 0; }
+        public static bool GameRunning() { return Process.GetProcessesByName("DNL").Length > 0 || Process.GetProcessesByName("DNLServer").Length > 0; }
 
         public void Install()
         {
             string d; var st = GetState(out d);
             if (st == State.NoGame || st == State.WrongVersion) throw new InvalidOperationException(Describe(st, d));
             if (st == State.Foreign) throw new InvalidOperationException(Describe(st, d));
-            if (GameRunning()) throw new InvalidOperationException(T.S("Cierra Dark and Light antes de continuar.", "Close Dark and Light first."));
+            if (GameRunning()) throw new InvalidOperationException(T.S("Cierra Dark and Light (juego y servidor) antes de continuar.", "Close Dark and Light (game and server) first."));
             var tmp = Dll + ".new";
             File.WriteAllBytes(tmp, Payload());
             if (File.Exists(Dll)) File.Delete(Dll);
@@ -149,7 +155,7 @@ namespace DNLModFixSetup
         {
             string d; var st = GetState(out d);
             if (st == State.Foreign) throw new InvalidOperationException(Describe(st, d));
-            if (GameRunning()) throw new InvalidOperationException(T.S("Cierra Dark and Light antes de continuar.", "Close Dark and Light first."));
+            if (GameRunning()) throw new InvalidOperationException(T.S("Cierra Dark and Light (juego y servidor) antes de continuar.", "Close Dark and Light (game and server) first."));
             if (st != State.NoGame && File.Exists(Dll)) File.Delete(Dll);
             if (File.Exists(DisableFlag)) File.Delete(DisableFlag);
         }
@@ -166,10 +172,10 @@ namespace DNLModFixSetup
         {
             switch (st)
             {
-                case State.NoGame: return T.S("No se encuentra Dark and Light. Elige la carpeta DNL\\Binaries\\Win64 del juego.",
-                                              "Dark and Light was not found. Choose the game's DNL\\Binaries\\Win64 folder.");
-                case State.WrongVersion: return T.S("Este DNL.exe no es la versión final del juego (marca " + d + "). El arreglo solo funciona con la versión final de Steam.",
-                                                    "This DNL.exe is not the final game version (stamp " + d + "). The fix only works with the final Steam version.");
+                case State.NoGame: return T.S("No se encuentra Dark and Light. Elige la carpeta DNL\\Binaries\\Win64 del juego o del servidor dedicado.",
+                                              "Dark and Light was not found. Choose the DNL\\Binaries\\Win64 folder of the game or the dedicated server.");
+                case State.WrongVersion: return T.S("Este ejecutable no es de la versión final (" + d + "). El arreglo solo funciona con la versión final de Steam.",
+                                                    "This executable is not the final version (" + d + "). The fix only works with the final Steam version.");
                 case State.NotInstalled: return T.S("El arreglo no está instalado.", "The fix is not installed.");
                 case State.Installed: return T.S("Instalado y activo (versión " + d + ").", "Installed and enabled (version " + d + ").");
                 case State.Outdated: return d == "0.0"
@@ -248,12 +254,12 @@ namespace DNLModFixSetup
 
         void Browse()
         {
-            using (var d = new FolderBrowserDialog { Description = T.S("Elige la carpeta DNL\\Binaries\\Win64 de Dark and Light", "Choose Dark and Light's DNL\\Binaries\\Win64 folder") })
+            using (var d = new FolderBrowserDialog { Description = T.S("Elige la carpeta DNL\\Binaries\\Win64 de Dark and Light (juego o servidor dedicado)", "Choose Dark and Light's DNL\\Binaries\\Win64 folder (game or dedicated server)") })
             {
                 if (d.ShowDialog(this) != DialogResult.OK) return;
                 var p = d.SelectedPath;
                 var nested = Path.Combine(p, "DNL", "Binaries", "Win64");
-                if (!File.Exists(Path.Combine(p, "DNL.exe")) && File.Exists(Path.Combine(nested, "DNL.exe"))) p = nested;
+                if (!Game.HasExe(p) && Game.HasExe(nested)) p = nested;
                 game.Win64 = p; Refresh2();
             }
         }
