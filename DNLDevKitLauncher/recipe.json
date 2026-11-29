@@ -298,13 +298,13 @@
    "fase": "D Blueprints y mapas",
    "titulo": "Segunda pasada de los Blueprints",
    "titulo_en": "Second Blueprint pass",
-   "tipo": "python+editor",
+   "tipo": "editor",
    "modo": "cmd",
-   "script": "fix_dropped.py",
    "lista": "{LISTS}\\jobs_allbp_fix.tsv (70)",
    "confianza": "revisar",
    "restaurar": true,
-   "minutos": 5
+   "minutos": 5,
+   "nota": "0.2.1: la lista va ya generada en el paquete; el script que la generaba se ejecutaba sin argumentos y fallaba."
   },
   {
    "id": "D7",
@@ -340,12 +340,11 @@
    "fase": "D Blueprints y mapas",
    "titulo": "Los 83 mapas con precargas de los puntos de aparición",
    "titulo_en": "The 83 maps with spawn point preloads",
-   "tipo": "python+editor",
+   "tipo": "editor",
    "modo": "ventana",
-   "script": "spawn_preloads.py",
    "lista": "{LISTS}\\jobs_maps_final_pre.tsv (83 launder + 44 preload)",
    "confianza": "revisar",
-   "nota": "tras un fallo a mitad de carga el editor queda mal: el importador se cierra y la pasada siguiente continúa",
+   "nota": "tras un fallo a mitad de carga el editor queda mal: el importador se cierra y la pasada siguiente continúa 0.2.1: la lista va ya generada en el paquete; el script que la generaba se ejecutaba sin argumentos y fallaba.",
    "minutos": 30
   },
   {
@@ -504,8 +503,8 @@
    "tipo": "python",
    "script": [
     "check_dropped_refs.py",
-    "check_broken_imports.py",
-    "bp_bytecode_check.py",
+    "check_broken_imports.py {LISTS}\bp_roots.txt",
+    "bp_bytecode_check.py {LISTS}\bp_roots.txt",
     "bp_verify_converted.py",
     "kismet_graph.py compare @{LISTS}\\logic_bps.txt",
     "kismet_animgraph_verify.py MedusaBow_AnimBP GiantBufo_AnimBlueprint GiantBufo_Blue_AnimBlueprint Dharkhu_Animation_BP Medusa_Anim_BP"
