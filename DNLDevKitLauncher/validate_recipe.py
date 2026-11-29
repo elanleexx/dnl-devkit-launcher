@@ -22,6 +22,11 @@ def expand(s):
 def as_list(x): return x if isinstance(x, list) else ([x] if x else [])
 
 problems = []; lists_seen = []; scripts_seen = set()
+def ctrl(o, path=''):                       # una sola barra antes de b/t/n/f/r en el JSON se lee como caracter de control y rompe la ruta
+    if isinstance(o, dict): [ctrl(v, path + '/' + k) for k, v in o.items()]
+    elif isinstance(o, list): [ctrl(v, path + '[%d]' % i) for i, v in enumerate(o)]
+    elif isinstance(o, str) and re.search('[' + chr(0) + '-' + chr(31) + ']', o): problems.append('%s: caracter de control %r' % (path, o))
+ctrl(recipe)
 conf = collections.Counter(s['confianza'] for s in recipe['steps'])
 for s in recipe['steps']:
     for sc in as_list(s.get('script')):

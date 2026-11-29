@@ -503,8 +503,8 @@
    "tipo": "python",
    "script": [
     "check_dropped_refs.py",
-    "check_broken_imports.py {LISTS}\bp_roots.txt",
-    "bp_bytecode_check.py {LISTS}\bp_roots.txt",
+    "check_broken_imports.py {LISTS}\\bp_roots.txt",
+    "bp_bytecode_check.py {LISTS}\\bp_roots.txt",
     "bp_verify_converted.py",
     "kismet_graph.py compare @{LISTS}\\logic_bps.txt",
     "kismet_animgraph_verify.py MedusaBow_AnimBP GiantBufo_AnimBlueprint GiantBufo_Blue_AnimBlueprint Dharkhu_Animation_BP Medusa_Anim_BP"
