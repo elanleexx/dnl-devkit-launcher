@@ -13,10 +13,11 @@ ST = P.ST
 DEFAULTS = {'SRGB': '1', 'CompressionSettings': 'TC_Default', 'LODGroup': 'TEXTUREGROUP_World', 'CompressionNoAlpha': '0'}
 SKIP = {'ImportedSize', 'AssetImportData', 'SourceFilePath', 'SourceFileTimestamp', 'LightingGuid', 'PlatformData', 'AssetUserData'}
 
-def tex_jobs():
+def tex_jobs(extra=()):
+    """Trabajos 'tex' de las listas de Staging y de las que se pasen como argumento (el launcher pasa las que trae en lists\\:
+    jobs_round2.tsv y jobs_data.tsv no se generan en Staging en una instalación nueva)."""
     out = {}
-    for fn in ('jobs_all.tsv', 'jobs_data.tsv', 'jobs_round2.tsv', 'jobs_particles.tsv'):
-        p = os.path.join(ST, fn)
+    for p in [os.path.join(ST, fn) for fn in ('jobs_all.tsv', 'jobs_data.tsv', 'jobs_round2.tsv', 'jobs_particles.tsv')] + list(extra):
         if not os.path.exists(p): continue
         for l in open(p, encoding='utf-8'):
             f = l.rstrip('\r\n').split('\t')
@@ -39,7 +40,8 @@ def props(pkgpath, asset):
     return res
 
 if __name__ == '__main__':
-    jobs = tex_jobs()
+    jobs = tex_jobs(sys.argv[1:])
+    print('texturas con trabajo tex:', len(jobs))
     def one(kv):
         try: return kv, props(*kv)
         except Exception as ex: return kv, 'ERR %s' % ex

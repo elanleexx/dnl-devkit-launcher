@@ -36,8 +36,21 @@ def one(pkg):
     finally:
         shutil.rmtree(d, ignore_errors=True)
 
+def mesh_list():
+    """Mallas de TheShard con materiales, calculadas igual que en mesh_materials.py. Antes se leían de mesh_materials.tsv, pero ese
+    fichero lo escribe mesh_materials.py DESPUÉS (y necesita la salida de este script): en una instalación nueva no existía."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import mesh_materials as MM
+    rels = ['TheShard/' + os.path.relpath(f, DEV)[:-7].replace(os.sep, '/') for f in glob.glob(os.path.join(DEV, '**', '*.uasset'), recursive=True)]
+    def ok(rel):
+        try: return rel if MM.mesh_mats(rel) else None
+        except Exception: return None
+    with ThreadPoolExecutor(8) as ex: return sorted(r for r in ex.map(ok, rels) if r)
+
 if __name__ == '__main__':
-    pkgs = [l.split('\t')[0][len('/Game/'):] for l in open(MESH_TSV, encoding='utf-8') if l.strip()]
+    os.makedirs(P.ST, exist_ok=True)
+    pkgs = mesh_list()
+    print('mallas con materiales:', len(pkgs))
     if len(sys.argv) > 1: pkgs = pkgs[:int(sys.argv[1])]
     rows = []; bad = 0
     with ThreadPoolExecutor(8) as ex:

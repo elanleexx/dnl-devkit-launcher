@@ -182,7 +182,7 @@
    "titulo_en": "Real texture settings",
    "tipo": "python+editor",
    "modo": "cmd",
-   "script": "texture_props.py",
+   "script": "texture_props.py {LISTS}\\jobs_round2.tsv {LISTS}\\jobs_data.tsv",
    "lista": "{WORK}\\Staging\\ShardPipeline\\jobs_texprops.tsv (2114)",
    "confianza": "comprobado",
    "minutos": 5
