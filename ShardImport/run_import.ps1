@@ -25,9 +25,9 @@ Log "inicio: $total trabajos"
 for ($run = 1; $run -le $MaxRuns; $run++) {
     $start = Get-Date
     if ($Cmd) {
-        $p = Start-Process "$Bin\UE4Editor-Cmd.exe" -ArgumentList '..\..\..\Game\DNL.uproject', '-run=LoadPackage', '-unattended', '-nopause', '-nosplash', '-stdout', "-abslog=$DevKit\Game\Saved\Logs\ShardImport_run$run.log" -WorkingDirectory $Bin -NoNewWindow -PassThru -RedirectStandardOutput "$DevKit\Game\Saved\Logs\ShardImport_run$run.stdout"
+        $p = Start-Process "$Bin\UE4Editor-Cmd.exe" -ArgumentList '..\..\..\Game\DNL.uproject', '-run=LoadPackage', '-unattended', '-nopause', '-nosplash', '-stdout', "-abslog=`"$DevKit\Game\Saved\Logs\ShardImport_run$run.log`"" -WorkingDirectory $Bin -NoNewWindow -PassThru -RedirectStandardOutput "$DevKit\Game\Saved\Logs\ShardImport_run$run.stdout"
     } else {
-    $p = Start-Process "$Bin\UE4Editor.exe" -ArgumentList '..\..\..\Game\DNL.uproject', '-nosplash', '-unattended', '-forcelogflush', "-abslog=$DevKit\Game\Saved\Logs\ShardImport_run$run.log" -WorkingDirectory $Bin -PassThru
+    $p = Start-Process "$Bin\UE4Editor.exe" -ArgumentList '..\..\..\Game\DNL.uproject', '-nosplash', '-unattended', '-forcelogflush', "-abslog=`"$DevKit\Game\Saved\Logs\ShardImport_run$run.log`"" -WorkingDirectory $Bin -PassThru
     }
     $p.WaitForExit()
     Get-Process CrashReportClient -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue

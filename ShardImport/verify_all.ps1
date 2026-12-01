@@ -16,7 +16,7 @@ $summary = "$Out\summary.txt"; Set-Content $summary "assets: $($files.Count), lo
 for ($i = 0; $i -lt $n; $i++) {
     $part = $files[($i * $batch)..([math]::Min($files.Count, ($i + 1) * $batch) - 1)]
     $log = "$Out\batch_$i.log"
-    $a = @('..\..\..\Game\DNL.uproject', '-run=LoadPackage') + ($part | ForEach-Object { "`"$($_.FullName)`"" }) + @('-stdout', '-unattended', '-nopause', '-nosplash', '-Installed', "-abslog=$log")
+    $a = @('..\..\..\Game\DNL.uproject', '-run=LoadPackage') + ($part | ForEach-Object { "`"$($_.FullName)`"" }) + @('-stdout', '-unattended', '-nopause', '-nosplash', '-Installed', "-abslog=`"$log`"")
     $p = Start-Process "$Bin\UE4Editor-Cmd.exe" -ArgumentList $a -WorkingDirectory $Bin -NoNewWindow -PassThru -Wait -RedirectStandardOutput "$Out\batch_$i.stdout"
     Get-Process CrashReportClient -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
     # el log va en el .stdout (-stdout); con 300 rutas la línea de órdenes superaba el límite de Windows y el lote no arrancaba

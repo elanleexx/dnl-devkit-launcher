@@ -157,9 +157,10 @@ def run_proc(ctx, args, logname, env=None, cwd=None):
     return p.returncode
 
 def run_python(ctx, step, spec):
-    parts = shlex.split(ctx.tok(spec), posix=False)
-    script = os.path.join(ctx.shard, parts[0]); args = [a.strip('"') for a in parts[1:]]
-    args = ['@' + ctx.tok(a[1:]) if a.startswith('@') else a for a in args]
+    # Primero se separan los argumentos y DESPUÉS se sustituyen los tokens: si la carpeta de trabajo tiene espacios
+    # ("...\DNL DevKit\..."), una ruta con {WORK} tiene que seguir siendo un solo argumento (así falló E1 en la 0.2.4).
+    parts = shlex.split(spec, posix=False)
+    script = os.path.join(ctx.shard, parts[0]); args = [ctx.tok(a.strip('"')) for a in parts[1:]]
     code = 'import sys,runpy; d=%r; sys.path.insert(0,d); s=%r; sys.argv=[s]+sys.argv[1:]; runpy.run_path(s, run_name="__main__")' % (ctx.shard, script)
     rc = run_proc(ctx, [ctx.python, '-c', code] + args, step['id'] + '.log', ctx.env(step.get('entorno')), ctx.shard)
     if rc != 0: raise RuntimeError('%s terminó con código %d' % (parts[0], rc))
