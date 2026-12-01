@@ -37,7 +37,9 @@ def missing_png(lst):
 def land_png(m):
     out = os.path.join(P.STG, 'LandscapeExtract'); d = os.path.join(out, 'TheShard', 'Maps', m)
     n = len([f for f in os.listdir(d) if f.endswith('.png')]) if os.path.isdir(d) else 0
-    if n < 500:                                                  # landscape_TheShard tiene 502
+    import cooked_props as CP                                    # cuántas texturas tiene el mapa (landscape_TheShard 502, cuevas menos)
+    want = sum(1 for e in CP.Pkg('TheShard/Maps/' + m).exports if e[3] == 'Texture2D')
+    if n < want:
         os.makedirs(out, exist_ok=True); umodel_png('TheShard/Maps/' + m, out)
         n = len([f for f in os.listdir(d) if f.endswith('.png')]) if os.path.isdir(d) else 0
     print('texturas PNG del mapa %s: %d' % (m, n))
