@@ -20,7 +20,7 @@
 #include <cwchar>
 #include "version_exports.h"
 
-static const wchar_t* kVersion = L"1.2";
+static const wchar_t* kVersion = L"1.3";
 static FILE* gLog = nullptr;
 static CRITICAL_SECTION gLogLock;
 static char* gBase = nullptr;
@@ -52,15 +52,21 @@ struct Addrs {
     DWORD fmt[4];            // "%s/Mods/%lld" x2, "/Game/Mods/%lld" x2
     DWORD savePetCheck, savePetErr7, savePetErr, savePetOk, petErrGlobal;   // ver PatchReviveCapture
     DWORD dinoFlagsOff, reviveBusyOff;   // PrimalDinoCharacter: marca 0x200 de la comprobación original y bIsReviveBusy (bit 2)
+    DWORD tradeCall;         // el «call FindItemOfTemplate» de BPGetItemOfTemplate (llamada desde Blueprint): aviso del mod
+    DWORD tradeFind;         // UPrimalInventoryComponent::FindItemOfTemplate (destino original de esa llamada)
+    DWORD tradeRefresh;      // UPrimalInventoryComponent_Trade::RefreshInitInventory (rehace la tienda desde NpcTradeInventorySet)
+    DWORD tradeLists;        // offset de las dos listas de la tienda (+0, +0x10) y de NpcTradeInventorySet (+0x20)
 };
 static const Addrs kGame = { L"DNL.exe", 0x5DC9271D, L"WindowsNoEditor",
     0x4E5010, 0x2EC4E70, 0x1801982, "7e20488d55c0e8", 0xE3F720, 0x2C28C0, "488bc45553488d68a14881ecd8000000", 16,
     0xE9EC70, 0x329A698, 0x327DA90, 0x3331DD0, 0x4E55AA, { 0x28C53E8, 0x28C5418, 0x28C5438, 0x28C5320 },
-    0x4B197F, 0x4B18EE, 0x4B18F9, 0x4B199B, 0x323D5B8, 0x16F0, 0x16FC };
+    0x4B197F, 0x4B18EE, 0x4B18F9, 0x4B199B, 0x323D5B8, 0x16F0, 0x16FC,
+    0x2F5B21, 0x2E44C0, 0x2FC890, 0x510 };
 static const Addrs kServer = { L"DNLServer.exe", 0x5DC92A95, L"WindowsServer",
     0x54EAE0, 0x2A69E48, 0x167CAD1, "7e718b35", 0xE8B0C0, 0x3293E0, "4c8bdc5553498dab18fbffff4881ecd8050000", 19,
     0xEE8910, 0x2E03478, 0x2DE6898, 0, 0x54F07A, { 0x2606EA8, 0x2606EE8, 0x2606F10, 0x26071D0 },
-    0x51D26F, 0x51D1DE, 0x51D1E9, 0x51D28B, 0x2DA65B8, 0x17B0, 0x17BC };
+    0x51D26F, 0x51D1DE, 0x51D1E9, 0x51D28B, 0x2DA65B8, 0x17B0, 0x17BC,
+    0xC7583E, 0x34A420, 0x3618D0, 0x5D8 };
 static const Addrs* A = nullptr;
 
 // ---------------- Utilidades ----------------
@@ -507,6 +513,65 @@ static bool PatchReviveCapture() {
     return true;
 }
 
+// Community Fixes CF-024 (1.3): el juego genera la tienda de un comerciante una sola vez (al crearse) y no la rehace nunca, así que las
+// listas nuevas que el mod pone en NpcTradeInventorySet no se veían en partidas existentes. Aviso del mod: justo después de copiar la
+// lista a un comerciante, su Blueprint (CF_TraderFix_BP) llama a BPGetItemOfTemplate sobre ese componente con plantilla vacía y los dos
+// primeros indicadores a true. Se redirige el «call FindItemOfTemplate» de esa función (solo esa llamada, la que viene de Blueprint) a un
+// puente: si es el aviso, la primera vez en cada sesión para ese componente se llama a RefreshInitInventory (quita lo que tenía y la rehace
+// con la lista actual) y se devuelve «ningún objeto»; si no, se salta a FindItemOfTemplate sin cambiar nada. Solo con Community Fixes
+// (3846725168) entre los mods activos.
+typedef void (*TradeRefreshFn)(void* comp);
+static void* gTradeDone[1024]; static int gTradeDoneN = 0; static bool gTradeEnabled = false;
+static bool ArraySane(const char* a) { if (!Readable(a, 16)) return false; int n = *(const int*)(a + 8), m = *(const int*)(a + 12); return n >= 0 && n <= 4096 && m >= n; }
+static void TradeSignal(void* comp) {
+    if (!gTradeEnabled || !comp) return;
+    const char* c = (const char*)comp + A->tradeLists;
+    if (!ArraySane(c) || !ArraySane(c + 0x10) || !ArraySane(c + 0x20)) { Log(L"aviso de tienda sobre algo que no parece una tienda: no se toca"); return; }
+    for (int i = 0; i < gTradeDoneN; ++i) if (gTradeDone[i] == comp) return;
+    if (gTradeDoneN < 1024) gTradeDone[gTradeDoneN++] = comp;
+    __try { reinterpret_cast<TradeRefreshFn>(gBase + A->tradeRefresh)(comp); Log(L"tienda rehecha con su lista nueva (%d en esta sesión)", gTradeDoneN); }
+    __except (EXCEPTION_EXECUTE_HANDLER) { Log(L"  (error al rehacer una tienda)"); }
+}
+static unsigned char* AllocNear(unsigned char* target, size_t size) {   // para que un call rel32 desde el ejecutable llegue (±2 GB)
+    MEMORY_BASIC_INFORMATION mi; unsigned char* p = (unsigned char*)((uintptr_t)target & ~(uintptr_t)0xFFFF);
+    for (int i = 0; i < 0x4000; ++i, p += 0x10000) {
+        if (!VirtualQuery(p, &mi, sizeof mi)) continue;
+        if (mi.State == MEM_FREE) { void* r = VirtualAlloc(p, size, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE); if (r) return (unsigned char*)r; }
+    }
+    return nullptr;
+}
+static bool PatchTradeSignal() {
+    unsigned char* call = (unsigned char*)(gBase + A->tradeCall);
+    if (call[0] != 0xE8 || call + 5 + *(int32_t*)(call + 1) != (unsigned char*)(gBase + A->tradeFind)) { Log(L"tiendas: la llamada de BPGetItemOfTemplate no es la esperada, no se toca"); return false; }
+    const unsigned char want[] = { 0x48, 0x89, 0x4C, 0x24, 0x08, 0x55, 0x53, 0x56, 0x57, 0x41, 0x54, 0x41 };   // prólogo de RefreshInitInventory
+    if (memcmp(gBase + A->tradeRefresh, want, sizeof(want)) != 0) { Log(L"tiendas: RefreshInitInventory no es el esperado, no se toca"); return false; }
+    unsigned char* t = AllocNear(call + 0x10000000, 128); if (!t) t = AllocNear((unsigned char*)gBase, 128);
+    if (!t || llabs((long long)(t - (call + 5))) > 0x7FFF0000LL) { Log(L"tiendas: sin memoria cerca del ejecutable"); return false; }
+    const unsigned char code[] = {
+        0x48, 0x85, 0xD2,                   // test rdx, rdx            (plantilla vacía)
+        0x75, 0x1D,                         // jnz original
+        0x41, 0x80, 0xF8, 0x01,             // cmp r8b, 1
+        0x75, 0x17,                         // jne original
+        0x41, 0x80, 0xF9, 0x01,             // cmp r9b, 1
+        0x75, 0x11,                         // jne original
+        0x48, 0x83, 0xEC, 0x28,             // sub rsp, 28h
+        0xFF, 0x15, 0x15, 0, 0, 0,          // call [rip+15h] -> TradeSignal(rcx)
+        0x48, 0x83, 0xC4, 0x28,             // add rsp, 28h
+        0x31, 0xC0,                         // xor eax, eax             (ningún objeto)
+        0xC3,                               // ret
+        0xFF, 0x25, 0, 0, 0, 0 };           // original: jmp [rip+0] -> FindItemOfTemplate
+    memcpy(t, code, sizeof code); int n = sizeof code;
+    *(uint64_t*)(t + n) = (uint64_t)(gBase + A->tradeFind); n += 8;    // destino del jmp
+    if (n != 48) { Log(L"tiendas: puente mal formado"); return false; }
+    *(uint64_t*)(t + n) = (uint64_t)&TradeSignal; n += 8;               // puntero del call: rip tras el call (t+27) + 0x15 = t+48
+    DWORD old; if (!VirtualProtect(call, 5, PAGE_EXECUTE_READWRITE, &old)) return false;
+    *(int32_t*)(call + 1) = (int32_t)(t - (call + 5));
+    VirtualProtect(call, 5, old, &old); FlushInstructionCache(GetCurrentProcess(), call, 5);
+    uint64_t act[64]; int na = ReadActiveMods(act, 64);
+    for (int i = 0; i < na; ++i) if (act[i] == 3846725168ull) gTradeEnabled = true;
+    return true;
+}
+
 static DWORD WINAPI Worker(LPVOID) {
     wchar_t dir[MAX_PATH]; ExeDir(dir);
     wchar_t saved[MAX_PATH]; swprintf_s(saved, L"%s\\..\\..\\Saved", dir); CreateDirectoryW(saved, nullptr);
@@ -527,8 +592,10 @@ static DWORD WINAPI Worker(LPVOID) {
     bool loadMods = InstallLoadModsHook();
     bool onlyHigh = loadMods && PatchEmptyListSkip();
     bool revive = PatchReviveCapture();
-    Log(L"listo: carpetas corregidas; nombre de los datos %s; árbol %s; carga de mods %s; solo ID altos %s; captura en el estanque %s",
-        nameFix ? L"sí" : L"NO", tree ? L"sí" : L"NO", loadMods ? L"sí" : L"NO", onlyHigh ? L"sí" : L"NO", revive ? L"bloqueada" : L"NO");
+    bool trade = PatchTradeSignal();
+    Log(L"listo: carpetas corregidas; nombre de los datos %s; árbol %s; carga de mods %s; solo ID altos %s; captura en el estanque %s; tiendas %s",
+        nameFix ? L"sí" : L"NO", tree ? L"sí" : L"NO", loadMods ? L"sí" : L"NO", onlyHigh ? L"sí" : L"NO", revive ? L"bloqueada" : L"NO",
+        !trade ? L"NO" : gTradeEnabled ? L"se rehacen con su lista nueva al cargar (Community Fixes)" : L"sin cambios (Community Fixes no está activo)");
     return 0;
 }
 

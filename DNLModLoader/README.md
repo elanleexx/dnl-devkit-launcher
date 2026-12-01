@@ -274,3 +274,15 @@ Si el panel se prepara antes de que el cargador añada las ramas, copia una list
 - **Prueba con DNLServer.exe (29-nov, servidor local en el mapa principal):** se aplican todos los parches. Dos diferencias con el juego:
   - El servidor lee **`Saved\Config\WindowsServer\GameUserSettings.ini`** (no `WindowsNoEditor`): el cargador lee la carpeta de cada ejecutable (`cfg` en la tabla). Hay que poner `ActiveMods=` en `[ServerSettings]` de ese fichero o en la línea de comandos.
   - El servidor **no quita** los mods con ID alto de su lista (registro: «en la lista del juego: 3846725168»), pero forma igual mal el nombre del paquete de datos (`/Game/Mods/1373745216/CF_PrimalGameData_BP`). El cargador corrige ahora también el nombre de los mods con ID alto que ya están en la lista → `/Game/Mods/-448242128/CF_PrimalGameData_BP`.
+
+## Versión 1.3 (1-dic-2026)
+
+**CF-024 de Community Fixes (comerciantes):** el juego genera la tienda de cada comerciante una sola vez y no la rehace nunca (`HumanNpc_BusinessMan` no trae horario de reposición), así que las listas que el mod pone en `NpcTradeInventorySet` no se veían en partidas existentes.
+
+- **Aviso del mod:** `CF_TraderFix_BP`, justo después de copiar la lista a un comerciante, llama a `BPGetItemOfTemplate` sobre su componente con plantilla vacía y `bOnlyInventoryItems`/`bOnlyEquippedItems` a true.
+- **Enganche:** se redirige solo el `call FindItemOfTemplate` de `BPGetItemOfTemplate` (la llamada que viene de Blueprint; juego `0x2F5B21` -> `0x2E44C0`, servidor `0xC7583E` -> `0x34A420`) a un puente reservado a menos de 2 GB del ejecutable. Si `rdx` (plantilla) es nulo y `r8b`/`r9b` son 1, llama a `TradeSignal(rcx)` y devuelve nulo; si no, salta a `FindItemOfTemplate` sin cambiar nada.
+- **TradeSignal:** comprueba que el objeto tiene las listas de una tienda (`+L1`, `+L1+0x10`, `+L1+0x20` con tamaños razonables; L1 = `+0x510` juego, `+0x5D8` servidor) y, una vez por tienda y sesión, llama a `UPrimalInventoryComponent_Trade::RefreshInitInventory` (juego `0x2FC890`, servidor `0x3618D0`): quita lo que tenía y la rehace con la lista actual.
+- **Cómo se encontraron:** el editor (`UE4Editor-DNL.dll`) exporta los nombres. `CheckForRefreshMyStoreItems` se localiza en el juego por la disposición relativa de sus campos y desde ella `RefreshInitInventory`; `BPGetItemOfTemplate` del juego coincide entera con la del editor y en el servidor está dentro de su función de Blueprint, que hace la misma llamada.
+- **Solo con Community Fixes** (`3846725168` entre los mods activos); sin él, nada cambia. Registro: «tiendas se rehacen con su lista nueva al cargar (Community Fixes)» y «tienda rehecha con su lista nueva (n en esta sesión)».
+- Primer intento descartado: rehacer al abrir la tienda enganchando la apertura de inventarios remotos (`0x590D9F`); no es el camino de la tienda de un comerciante.
+- `tools\check_tables.py` comprueba también estos puntos en los dos ejecutables.
