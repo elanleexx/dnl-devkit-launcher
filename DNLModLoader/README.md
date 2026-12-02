@@ -286,3 +286,33 @@ Si el panel se prepara antes de que el cargador añada las ramas, copia una list
 - **Solo con Community Fixes** (`3846725168` entre los mods activos); sin él, nada cambia. Registro: «tiendas se rehacen con su lista nueva al cargar (Community Fixes)» y «tienda rehecha con su lista nueva (n en esta sesión)».
 - Primer intento descartado: rehacer al abrir la tienda enganchando la apertura de inventarios remotos (`0x590D9F`); no es el camino de la tienda de un comerciante.
 - `tools\check_tables.py` comprueba también estos puntos en los dos ejecutables.
+
+## Versión 1.4 (2-dic-2026)
+
+Dos arreglos de Community Fixes, los dos cambiando **entradas de tablas virtuales** (no código): las clases Blueprint usan la tabla de su clase nativa. Antes de tocar nada se comprueba que cada entrada apunta a la función esperada. Solo con Community Fixes (`3846725168`) entre los mods activos.
+
+**CF-021 (esencias de espíritu y botas de llama).** Las esencias (`PrimalItemResource_FlameArmorElement_Base`: fuego, escarcha, tierra, tormenta, luz, oscuridad) recargaban las botas (`PrimalItem_FlameArmor_Base`, cuyo `ElementItem` es la esencia de fuego) con cualquier esencia y no se gastaban: `CanUseWithItemSource` no mira `ElementItem` y ni `Used` ni `UseItemOntoItem` restan la esencia.
+- Entrada 110 (`CanUseWithItemSource`): además, la clase de la esencia tiene que ser `ElementItem` o derivar de ella (cadena `UClass::SuperStruct`, `+0x30` en el juego y el servidor; `+0x40` en el editor).
+- Entrada 98 (`Used`): si la armadura no estaba llena, tras recargar resta una esencia con `UPrimalItem::IncrementItemQuantity(-1, true, ...)` (solo actúa con autoridad; con 0 la quita del inventario). No resta si la cantidad ya cambió.
+- Campos: `ElementItem` `+0xA38` (editor `+0xA20`), carga `+0x690`, máximo `+0xA40`, cantidad `+0x738`.
+
+**CF-016 (calidad del bastón en el hechizo).** Un hechizo (cabeza de bastón, `+0x46C` bit 0) toma la calidad del bastón equipado solo al empuñarlo (`ServerUseWeaponItem`). Si el bastón se equipaba después, el hechizo empuñado seguía con su calidad base.
+- Entradas 65 y 67 de `UPrimalItem` (`EquippedItem`/`UnequippedItem`): tras la original, si el objeto es un bastón (`MyEquipmentType` `+0x1C2` = 10, 11 o 12) y el arma empuñada del dueño (`CurrentWeapon` -> `AssociatedPrimalItem`) es un hechizo de ese tipo (`+0x6C8`: 1 -> 10, 2 -> 11, si no 12), se hace lo mismo que `ServerUseWeaponItem`: al equipar, enlace en `+0x6D0`, copia de `+0x2F8`, `+0x298`, `+0x658` (16 bytes), `+0x668`, `+0x66C` y la virtual `+0x200`; al quitar, `ResetUSStaffItemQuality`. Solo con autoridad (`Role` del dueño = 3).
+
+| | Juego (`DNL.exe`) | Servidor (`DNLServer.exe`) |
+|---|---|---|
+| Tabla de `UPrimalItem` | `0x2E852F8` | `0x2A2AB18` |
+| Tabla de la esencia | `0x2E85A68` | `0x2A2A3A8` |
+| `Used` / `CanUseWithItemSource` de la esencia | `0x338310` / `0x338350` | `0x39C780` / `0x39C7C0` |
+| `EquippedItem` / `UnequippedItem` | `0x311D70` / `0x312580` | `0x3767A0` / `0x377070` |
+| IsA armadura de llamas | `0x153210` | `0x1B7BB0` |
+| `IncrementItemQuantity` | `0x31DD60` | `0x382220` |
+| `ResetUSStaffItemQuality` | `0x3313D0` | `0x395950` |
+| `GetOwnerActor` / Cast a personaje | `0x3149E0` / `0x1479C0` | `0x379570` / `0x1AC230` |
+| `Role` / `CurrentWeapon` / `AssociatedPrimalItem` | `+0x140` / `+0x1068` / `+0x558` | `+0x200` / `+0x1128` / `+0x618` |
+
+**Cómo se encontraron:** el código del juego no coincide byte a byte con el del editor en estas funciones. `tools\find_class_vtable.py` sigue el nombre de la clase hasta su `GetPrivateStaticClass`, su `InternalConstructor` y la tabla que este escribe; comparando la tabla de cada clase con la de `UPrimalItem` salen las entradas sobrescritas (el editor tiene 12 virtuales más en `UObject`: `Used` 110 -> 98, `CanUseWithItemSource` 122 -> 110, `EquippedItem` 77 -> 65). `ElementItem` sale del registro de la propiedad (`Offset_Internal` `+0x4C`), `IncrementItemQuantity` de su función `exec` y los campos del personaje y el arma de la reflexión del juego final (`Docs\native_specs\final_2019_reflection.tsv`; en el servidor los actores están `0xC0` más adelante, comprobado con las 48 parejas `CurrentWeapon` -> `AssociatedPrimalItem` de cada ejecutable).
+
+Registro: «esencias de las armaduras de llamas sí; calidad del bastón en el hechizo empuñado sí», y al usarlos «CF-021: esencia gastada…» / «CF-016: bastón equipado…» (las 20 primeras veces).
+
+**Instalada** en el juego del usuario el 2-dic-2026, con su permiso y con el juego cerrado: `DNL\Binaries\Win64\version.dll`, idéntico a `build\version.dll`. La 1.3 que había se guardó en `Staging\DNLModLoader_versions\version_1.3_installed_before_1.4.dll`. Resultado en el juego: CF-021 y CF-016 funcionan (probado por el autor el 2-dic-2026).

@@ -55,3 +55,11 @@ Contra el juego real solo se probó `--status`, que no escribe nada: detecta la 
 - **Aviso de Windows:** el programa no está firmado, así que Windows SmartScreen puede avisar al abrirlo.
 - **Qué publicar:** el `.exe` y unas instrucciones breves. Que lo publique el autor del proyecto en el sitio que elija.
 - **Aviso en la descripción:** es un arreglo de la comunidad, no oficial y sin relación con Snail Games.
+
+## Versión 1.4 (2-dic-2026)
+
+- Lleva el cargador 1.4 (arreglos CF-021 y CF-016 de Community Fixes, probados por el autor en el juego). El número de la ventana sale del cargador incrustado.
+- Texto de la ventana: menciona que, con el mod Community Fixes, también corrige fallos del juego.
+- Comprobado: `--status` contra el juego real (solo lectura: «Installed 1.4») y `--snapshot` en los dos idiomas (el texto cabe).
+- `build\DNLModFixSetup.exe`, md5 `719864ed9817112e4b3b697bc7c4f571`. El anterior quedó en `C:\DNL_CommunityFixes\backups\DNLModFixSetup_1.3_before_1.4.exe`.
+- Sin publicar: ni en GitHub ni en otro sitio.

@@ -230,8 +230,8 @@ namespace DNLModFixSetup
         // Todos los textos fijos de la ventana; se vuelve a llamar al cambiar de idioma.
         void ApplyTexts()
         {
-            intro.Text = T.S("Arreglo de la comunidad para Dark and Light: hace que funcionen los mods con ID alto de Workshop y que las ramas de los mods aparezcan en el árbol tecnológico. No es oficial ni de Snail Games.",
-                             "Community fix for Dark and Light: makes high-ID Workshop mods load and adds mod branches to the tech tree. Not official and not affiliated with Snail Games.");
+            intro.Text = T.S("Arreglo de la comunidad para Dark and Light: hace que funcionen los mods con ID alto de Workshop y que las ramas de los mods aparezcan en el árbol tecnológico; con el mod Community Fixes, además corrige fallos del juego. No es oficial ni de Snail Games.",
+                             "Community fix for Dark and Light: makes high-ID Workshop mods load and adds mod branches to the tech tree; with the Community Fixes mod it also fixes game bugs. Not official and not affiliated with Snail Games.");
             lbl.Text = T.S("Carpeta del juego (DNL\\Binaries\\Win64):", "Game folder (DNL\\Binaries\\Win64):");
             browse.Text = T.S("Elegir...", "Browse...");
             uninstall.Text = T.S("Quitar", "Uninstall");

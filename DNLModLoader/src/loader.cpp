@@ -20,7 +20,7 @@
 #include <cwchar>
 #include "version_exports.h"
 
-static const wchar_t* kVersion = L"1.3";
+static const wchar_t* kVersion = L"1.4";
 static FILE* gLog = nullptr;
 static CRITICAL_SECTION gLogLock;
 static char* gBase = nullptr;
@@ -56,17 +56,29 @@ struct Addrs {
     DWORD tradeFind;         // UPrimalInventoryComponent::FindItemOfTemplate (destino original de esa llamada)
     DWORD tradeRefresh;      // UPrimalInventoryComponent_Trade::RefreshInitInventory (rehace la tienda desde NpcTradeInventorySet)
     DWORD tradeLists;        // offset de las dos listas de la tienda (+0, +0x10) y de NpcTradeInventorySet (+0x20)
+    // 1.4 (CF-021 y CF-016): ver PatchElementAndStaff. Tablas virtuales (de tools\find_class_vtable.py) y lo esperado en cada entrada.
+    DWORD itemVt, essVt;     // UPrimalItem y UPrimalItemResource_FlameArmorElement_Base
+    DWORD essUsed, essCanUse, itemEquipped, itemUnequipped;   // entradas 98, 110 (esencia) y 65, 67 (objeto)
+    DWORD isFlameArmor;      // bool (UObject*): IsA(UPrimalItem_FlameArmor_Base), la que usa la propia esencia
+    DWORD incQty;            // UPrimalItem::IncrementItemQuantity(int, bool x5)
+    DWORD resetStaff;        // UPrimalItem::ResetUSStaffItemQuality
+    DWORD getOwner, castChar;   // UPrimalItem::GetOwnerActor y el Cast<> a personaje que usa ServerUseWeaponItem
+    DWORD roleOff, curWeaponOff, assocItemOff;   // AActor::Role, PrimalCharacter::CurrentWeapon, ShooterWeapon::AssociatedPrimalItem
 };
 static const Addrs kGame = { L"DNL.exe", 0x5DC9271D, L"WindowsNoEditor",
     0x4E5010, 0x2EC4E70, 0x1801982, "7e20488d55c0e8", 0xE3F720, 0x2C28C0, "488bc45553488d68a14881ecd8000000", 16,
     0xE9EC70, 0x329A698, 0x327DA90, 0x3331DD0, 0x4E55AA, { 0x28C53E8, 0x28C5418, 0x28C5438, 0x28C5320 },
     0x4B197F, 0x4B18EE, 0x4B18F9, 0x4B199B, 0x323D5B8, 0x16F0, 0x16FC,
-    0x2F5B21, 0x2E44C0, 0x2FC890, 0x510 };
+    0x2F5B21, 0x2E44C0, 0x2FC890, 0x510,
+    0x2E852F8, 0x2E85A68, 0x338310, 0x338350, 0x311D70, 0x312580, 0x153210, 0x31DD60, 0x3313D0, 0x3149E0, 0x1479C0,
+    0x140, 0x1068, 0x558 };
 static const Addrs kServer = { L"DNLServer.exe", 0x5DC92A95, L"WindowsServer",
     0x54EAE0, 0x2A69E48, 0x167CAD1, "7e718b35", 0xE8B0C0, 0x3293E0, "4c8bdc5553498dab18fbffff4881ecd8050000", 19,
     0xEE8910, 0x2E03478, 0x2DE6898, 0, 0x54F07A, { 0x2606EA8, 0x2606EE8, 0x2606F10, 0x26071D0 },
     0x51D26F, 0x51D1DE, 0x51D1E9, 0x51D28B, 0x2DA65B8, 0x17B0, 0x17BC,
-    0xC7583E, 0x34A420, 0x3618D0, 0x5D8 };
+    0xC7583E, 0x34A420, 0x3618D0, 0x5D8,
+    0x2A2AB18, 0x2A2A3A8, 0x39C780, 0x39C7C0, 0x3767A0, 0x377070, 0x1B7BB0, 0x382220, 0x395950, 0x379570, 0x1AC230,
+    0x200, 0x1128, 0x618 };
 static const Addrs* A = nullptr;
 
 // ---------------- Utilidades ----------------
@@ -572,6 +584,129 @@ static bool PatchTradeSignal() {
     return true;
 }
 
+// Community Fixes CF-021 y CF-016 (1.4). Se cambian entradas de dos tablas virtuales (no el código): las clases Blueprint usan la tabla
+// de su clase nativa. Solo con Community Fixes (3846725168) entre los mods activos.
+//  CF-021: las esencias de espíritu (PrimalItemResource_FlameArmorElement_Base: fuego, escarcha, tierra...) recargaban las botas de llama
+//   (PrimalItem_FlameArmor_Base) con cualquier esencia y no se gastaban: CanUseWithItemSource no mira ElementItem de la armadura (las botas
+//   piden la de fuego) y ni Used ni UseItemOntoItem restan la esencia. Ahora CanUseWithItemSource (entrada 110) exige que la clase de la
+//   esencia sea ElementItem o derive de ella, y Used (entrada 98), si recargó, resta una con IncrementItemQuantity(-1) (solo hace algo con
+//   autoridad; con 0 la quita del inventario). Campos (iguales en juego y servidor): ElementItem +0xA38, carga +0x690, máximo +0xA40,
+//   cantidad +0x738, UClass::SuperStruct +0x30, clase del objeto +0x10.
+//  CF-016: un hechizo (cabeza de bastón, +0x46C bit 0) toma la calidad del bastón equipado solo al empuñarlo (ServerUseWeaponItem); si el
+//   bastón se equipa o se quita después, el hechizo empuñado seguía igual. Al equipar o quitar un bastón (MyEquipmentType +0x1C2 = 10, 11
+//   o 12; entradas 65 y 67 de UPrimalItem), si el arma empuñada del dueño es un hechizo de ese tipo (+0x6C8: 1 -> 10, 2 -> 11, si no 12),
+//   se hace lo mismo que ServerUseWeaponItem: enlace en +0x6D0 y copia de la calidad (+0x2F8, +0x298, +0x658 x16, +0x668, +0x66C) y
+//   actualización (virtual +0x200), o ResetUSStaffItemQuality al quitarlo. Solo con autoridad.
+typedef bool (*CanUseFn)(void*, void*);
+typedef void (*UsedFn)(void*, void*, int);
+typedef void (*ItemFn)(void*);
+typedef bool (*ObjPredFn)(void*);
+typedef void* (*ObjFn)(void*);
+typedef int (*IncQtyFn)(void*, int, bool, bool, bool, bool, bool);
+typedef void (*UpdateFn)(void*, bool);
+static CanUseFn gEssCanUseOrig = nullptr; static UsedFn gEssUsedOrig = nullptr;
+static ItemFn gEquippedOrig = nullptr, gUnequippedOrig = nullptr;
+static bool gCFActive = false;
+static volatile LONG gLogged021 = 0, gLogged016 = 0;
+template <class T> static T& F(void* o, DWORD off) { return *reinterpret_cast<T*>(static_cast<char*>(o) + off); }
+
+static bool ElementMatches(void* ess, void* armor) {
+    void* want = F<void*>(armor, 0xA38);
+    if (!want) return true;                       // la armadura no pide ninguna: como antes
+    void* c = F<void*>(ess, 0x10);
+    for (int i = 0; c && i < 64; ++i) {
+        if (c == want) return true;
+        if (!Readable(static_cast<char*>(c) + 0x30, 8)) break;
+        c = F<void*>(c, 0x30);
+    }
+    return false;
+}
+static bool HookEssCanUse(void* self, void* target) {
+    bool r = gEssCanUseOrig(self, target);
+    if (r && gCFActive && target) {
+        __try { if (reinterpret_cast<ObjPredFn>(gBase + A->isFlameArmor)(target) && !ElementMatches(self, target)) r = false; }
+        __except (EXCEPTION_EXECUTE_HANDLER) {}
+    }
+    return r;
+}
+static void HookEssUsed(void* self, void* target, int a3) {
+    bool consume = false; int q0 = 0;
+    if (gCFActive && target) {
+        __try {
+            if (reinterpret_cast<ObjPredFn>(gBase + A->isFlameArmor)(target)) {
+                if (!ElementMatches(self, target)) return;                         // esencia equivocada: no recarga
+                consume = F<int>(target, 0x690) != F<int>(target, 0xA40);          // va a recargar
+                q0 = F<int>(self, 0x738);
+            }
+        } __except (EXCEPTION_EXECUTE_HANDLER) { consume = false; }
+    }
+    gEssUsedOrig(self, target, a3);
+    if (!consume) return;
+    __try {
+        if (F<int>(self, 0x738) == q0) {                                           // nadie la ha restado ya
+            reinterpret_cast<IncQtyFn>(gBase + A->incQty)(self, -1, true, false, false, false, false);
+            if (InterlockedIncrement(&gLogged021) <= 20) Log(L"CF-021: esencia gastada al recargar una armadura de llamas");
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) { Log(L"CF-021: error al restar la esencia"); }
+}
+static void StaffChanged(void* staff, bool on) {
+    __try {
+        uint8_t t = F<uint8_t>(staff, 0x1C2);
+        if (t < 10 || t > 12) return;
+        void* owner = reinterpret_cast<ObjFn>(gBase + A->getOwner)(staff);
+        if (!owner || F<uint8_t>(owner, A->roleOff) < 3) return;                   // solo con autoridad
+        void* ch = reinterpret_cast<ObjFn>(gBase + A->castChar)(owner);
+        if (!ch || !Readable(static_cast<char*>(ch) + A->curWeaponOff, 8)) return;
+        void* w = F<void*>(ch, A->curWeaponOff);
+        if (!w || !Readable(static_cast<char*>(w) + A->assocItemOff, 8)) return;
+        void* sp = F<void*>(w, A->assocItemOff);
+        if (!sp || sp == staff || !Readable(sp, 0x6D8) || !(F<uint8_t>(sp, 0x46C) & 1)) return;
+        uint8_t e = F<uint8_t>(sp, 0x6C8), want = e == 1 ? 10 : e == 2 ? 11 : 12;
+        if (want != t) return;
+        if (on) {
+            F<void*>(sp, 0x6D0) = staff;
+            F<uint8_t>(sp, 0x2F8) = F<uint8_t>(staff, 0x2F8);
+            F<int32_t>(sp, 0x298) = F<int32_t>(staff, 0x298);
+            memcpy(static_cast<char*>(sp) + 0x658, static_cast<char*>(staff) + 0x658, 16);
+            F<int32_t>(sp, 0x668) = F<int32_t>(staff, 0x668);
+            F<uint16_t>(sp, 0x66C) = F<uint16_t>(staff, 0x66C);
+            void** vt = F<void**>(sp, 0);
+            reinterpret_cast<UpdateFn>(vt[0x200 / 8])(sp, false);
+        } else {
+            if (F<void*>(sp, 0x6D0) == staff) F<void*>(sp, 0x6D0) = nullptr;
+            reinterpret_cast<ItemFn>(gBase + A->resetStaff)(sp);
+        }
+        if (InterlockedIncrement(&gLogged016) <= 20) Log(L"CF-016: bastón %s con un hechizo empuñado: calidad del hechizo %s", on ? L"equipado" : L"quitado", on ? L"tomada del bastón" : L"restaurada");
+    } __except (EXCEPTION_EXECUTE_HANDLER) { Log(L"CF-016: error al actualizar el hechizo empuñado"); }
+}
+static void HookEquipped(void* item) { gEquippedOrig(item); if (gCFActive) StaffChanged(item, true); }
+static void HookUnequipped(void* item) { gUnequippedOrig(item); if (gCFActive) StaffChanged(item, false); }
+
+static bool PatchSlot(DWORD vt, int slot, DWORD expect, void* hook, void** orig, const wchar_t* what) {
+    uint64_t* p = reinterpret_cast<uint64_t*>(gBase + vt) + slot;
+    if (*p != reinterpret_cast<uint64_t>(gBase + expect)) { Log(L"%s: la tabla virtual no es la esperada, no se toca", what); return false; }
+    DWORD old; if (!VirtualProtect(p, 8, PAGE_READWRITE, &old)) return false;
+    *orig = reinterpret_cast<void*>(*p); *p = reinterpret_cast<uint64_t>(hook);
+    VirtualProtect(p, 8, old, &old);
+    return true;
+}
+static bool PatchElementAndStaff(bool& staff) {
+    uint64_t act[64]; int na = ReadActiveMods(act, 64);
+    for (int i = 0; i < na; ++i) if (act[i] == 3846725168ull) gCFActive = true;
+    // Se comprueban las cuatro entradas antes de tocar ninguna.
+    const uint64_t* ev = reinterpret_cast<const uint64_t*>(gBase + A->essVt); const uint64_t* iv = reinterpret_cast<const uint64_t*>(gBase + A->itemVt);
+    const uint64_t b = reinterpret_cast<uint64_t>(gBase);
+    bool okE = ev[98] == b + A->essUsed && ev[110] == b + A->essCanUse;
+    bool okI = iv[65] == b + A->itemEquipped && iv[67] == b + A->itemUnequipped;
+    bool element = okE && PatchSlot(A->essVt, 110, A->essCanUse, (void*)&HookEssCanUse, (void**)&gEssCanUseOrig, L"esencias")
+                       && PatchSlot(A->essVt, 98, A->essUsed, (void*)&HookEssUsed, (void**)&gEssUsedOrig, L"esencias");
+    staff = okI && PatchSlot(A->itemVt, 65, A->itemEquipped, (void*)&HookEquipped, (void**)&gEquippedOrig, L"bastones")
+                && PatchSlot(A->itemVt, 67, A->itemUnequipped, (void*)&HookUnequipped, (void**)&gUnequippedOrig, L"bastones");
+    if (!okE) Log(L"esencias: la tabla virtual no es la esperada, no se toca");
+    if (!okI) Log(L"bastones: la tabla virtual no es la esperada, no se toca");
+    return element;
+}
+
 static DWORD WINAPI Worker(LPVOID) {
     wchar_t dir[MAX_PATH]; ExeDir(dir);
     wchar_t saved[MAX_PATH]; swprintf_s(saved, L"%s\\..\\..\\Saved", dir); CreateDirectoryW(saved, nullptr);
@@ -593,9 +728,12 @@ static DWORD WINAPI Worker(LPVOID) {
     bool onlyHigh = loadMods && PatchEmptyListSkip();
     bool revive = PatchReviveCapture();
     bool trade = PatchTradeSignal();
+    bool staff = false; bool element = PatchElementAndStaff(staff);
     Log(L"listo: carpetas corregidas; nombre de los datos %s; árbol %s; carga de mods %s; solo ID altos %s; captura en el estanque %s; tiendas %s",
         nameFix ? L"sí" : L"NO", tree ? L"sí" : L"NO", loadMods ? L"sí" : L"NO", onlyHigh ? L"sí" : L"NO", revive ? L"bloqueada" : L"NO",
         !trade ? L"NO" : gTradeEnabled ? L"se rehacen con su lista nueva al cargar (Community Fixes)" : L"sin cambios (Community Fixes no está activo)");
+    Log(L"esencias de las armaduras de llamas %s; calidad del bastón en el hechizo empuñado %s%s", element ? L"sí" : L"NO", staff ? L"sí" : L"NO",
+        gCFActive ? L"" : L" (sin efecto: Community Fixes no está activo)");
     return 0;
 }
 
