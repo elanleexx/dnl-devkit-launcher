@@ -316,3 +316,36 @@ Dos arreglos de Community Fixes, los dos cambiando **entradas de tablas virtuale
 Registro: «esencias de las armaduras de llamas sí; calidad del bastón en el hechizo empuñado sí», y al usarlos «CF-021: esencia gastada…» / «CF-016: bastón equipado…» (las 20 primeras veces).
 
 **Instalada** en el juego del usuario el 2-dic-2026, con su permiso y con el juego cerrado: `DNL\Binaries\Win64\version.dll`, idéntico a `build\version.dll`. La 1.3 que había se guardó en `Staging\DNLModLoader_versions\version_1.3_installed_before_1.4.dll`. Resultado en el juego: CF-021 y CF-016 funcionan (probado por el autor el 2-dic-2026).
+
+## Versión 1.5 (2-dic-2026)
+
+Tres peticiones de los jugadores, solo con Community Fixes (`3846725168`) entre los mods activos. Antes de tocar cada sitio se comprueban sus bytes.
+
+**Alianzas (juego y servidor).** El juego tiene `PreventTribeAlliances` (`[ServerSettings]` de `GameUserSettings.ini`; `bPreventTribeAlliances` del GameState, que `AreTribesAllied` mira en `+0x658`/`+0x718`) pero nunca la aplica. Con la opción en `True`:
+- la llamada `call [rax+0x890]` (`ServerTribeRequestNewAlliance_Implementation`) del exec de `ServerTribeRequestNewAlliance` va a un puente que no hace nada (y lo anota);
+- `AShooterGameMode::AreTribesAllied(int, int)` responde que no: la usan `PrimalCharacter::IsAlliedWithOtherTeam` (en el servidor) y el resto de comprobaciones, así que las alianzas que ya había dejan de contar.
+Con la opción en `False` (o sin ella) todo sigue como antes. El mismo `AreTribesAllied` es el punto donde enganchar los equipos.
+
+**Música de combate (juego).** `UPrimalGameData::GetCombatMusic(UObject*)` elige `CombatMusicDay` (`+0x1198`) o `CombatMusicNight` (`+0x11A0`) según la hora (función `0x2CD2D0`); si devuelve nada, quien la llama sigue con la música normal de la zona. Se sustituye por una copia que devuelve nada salvo que el jugador la active (`CombatMusic=1` en `Saved\DNLModLoader\settings.ini`). Por defecto, sin música de combate.
+
+**Guía de tareas (juego).** La mujer con el cartel «pulsa O» es el panel `TaskPermanentTxt` de `InfoWindowHUD` (imagen `task_npc_right_airus_o`, imagen `Info_win_openTaskTotagetTask` y texto). El juego lo oculta al crearlo (`+0x840`) y lo muestra en tres sitios (`1AF971`, `1B04B4`, `565A67`, visibilidad 0/3/0); esos tres pasan a 2 (oculto). El resto de la ventana sigue igual.
+
+**Órdenes del menú (juego).** `UKismetSystemLibrary::ExecuteConsoleCommand` se engancha: las órdenes `CF.<Opción> <valor>` las atiende el cargador (hoy `CF.CombatMusic 0|1`, que se guarda en `settings.ini`); el resto sigue su camino. Así el menú del mod (Blueprint) cambia las opciones nativas.
+
+| | Juego | Servidor |
+|---|---|---|
+| `AreTribesAllied` | `0x52C9A0` | `0x5934A0` |
+| `call [rax+0x890]` en el exec de crear alianza | `0xBDDC5D` | `0xC3A02D` |
+| `GetCombatMusic` / ciclo de día | `0x2C4C90` / `0x2CD2D0` | — |
+| `ExecuteConsoleCommand` | `0x16334A0` | — |
+| Guía (`TaskPermanentTxt`) | `0x1AF971`, `0x1B04B4`, `0x565A67` | — |
+
+Herramientas nuevas: `tools\strxref.py` (quién usa un texto: registros de funciones nativas y nombres de widgets), `tools\map15.py` (comprobación de bytes) y `C:\DNL_CommunityFixes\tools\re\widget_dump.py` (árbol de un widget cocinado).
+
+**Instalada** en el juego del usuario el 2-dic-2026, con su permiso y con el juego cerrado (md5 `760b89b721fb3b0840760d74943964b6`). La 1.4 que había se guardó en `Staging\DNLModLoader_versions\version_1.4_installed_before_1.5.dll`. Resultado en el juego: guía oculta, sin música de combate y alianzas bloqueadas, todo correcto (probado por el autor el 2-dic-2026).
+
+## Versión 1.6 (3-dic-2026)
+
+**Orden CF.OpenMenu (juego).** Abre el menú de pausa igual que ESC llamando a AShooterPlayerController::OnToggleInGameMenu (0x58CD20, comprueba el prólogo 40534883ec20488bd9). La usa la tecla N de Teams (Community Fixes v0.15). En el servidor no aplica.
+
+Publicada en GitHub junto con la 1.5 como DNL Mod Fix 1.6. Instalada en el juego del usuario el 3-dic-2026 (con su permiso y el juego cerrado); Teams con la tecla N probado por el autor: correcto.

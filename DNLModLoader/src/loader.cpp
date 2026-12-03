@@ -20,7 +20,7 @@
 #include <cwchar>
 #include "version_exports.h"
 
-static const wchar_t* kVersion = L"1.4";
+static const wchar_t* kVersion = L"1.6";
 static FILE* gLog = nullptr;
 static CRITICAL_SECTION gLogLock;
 static char* gBase = nullptr;
@@ -64,6 +64,14 @@ struct Addrs {
     DWORD resetStaff;        // UPrimalItem::ResetUSStaffItemQuality
     DWORD getOwner, castChar;   // UPrimalItem::GetOwnerActor y el Cast<> a personaje que usa ServerUseWeaponItem
     DWORD roleOff, curWeaponOff, assocItemOff;   // AActor::Role, PrimalCharacter::CurrentWeapon, ShooterWeapon::AssociatedPrimalItem
+    // 1.5: ver PatchAlliances, PatchCombatMusic, PatchQuestGuide y PatchConsole. 0 = no existe en este ejecutable.
+    DWORD areTribesAllied;   // AShooterGameMode::AreTribesAllied(int, int) (15 bytes de prólogo movibles)
+    DWORD newAllianceCall;   // el «call [rax+0x890]» (ServerTribeRequestNewAlliance_Implementation) de su exec
+    DWORD combatMusic, dayNightInfo;   // UPrimalGameData::GetCombatMusic(UObject* contexto) y la función que da el ciclo de día
+    DWORD execCmd;           // UKismetSystemLibrary::ExecuteConsoleCommand (15 bytes de prólogo movibles)
+    DWORD guide[3];          // los tres «mov byte [..], visibilidad» con los que InfoWindowHUD muestra TaskPermanentTxt
+    // 1.6: AShooterPlayerController::OnToggleInGameMenu (lo que hace ESC). Orden «CF.OpenMenu» (tecla N de Teams).
+    DWORD toggleMenu;
 };
 static const Addrs kGame = { L"DNL.exe", 0x5DC9271D, L"WindowsNoEditor",
     0x4E5010, 0x2EC4E70, 0x1801982, "7e20488d55c0e8", 0xE3F720, 0x2C28C0, "488bc45553488d68a14881ecd8000000", 16,
@@ -71,14 +79,16 @@ static const Addrs kGame = { L"DNL.exe", 0x5DC9271D, L"WindowsNoEditor",
     0x4B197F, 0x4B18EE, 0x4B18F9, 0x4B199B, 0x323D5B8, 0x16F0, 0x16FC,
     0x2F5B21, 0x2E44C0, 0x2FC890, 0x510,
     0x2E852F8, 0x2E85A68, 0x338310, 0x338350, 0x311D70, 0x312580, 0x153210, 0x31DD60, 0x3313D0, 0x3149E0, 0x1479C0,
-    0x140, 0x1068, 0x558 };
+    0x140, 0x1068, 0x558,
+    0x52C9A0, 0xBDDC5D, 0x2C4C90, 0x2CD2D0, 0x16334A0, { 0x1AF971, 0x1B04B4, 0x565A67 }, 0x58CD20 };
 static const Addrs kServer = { L"DNLServer.exe", 0x5DC92A95, L"WindowsServer",
     0x54EAE0, 0x2A69E48, 0x167CAD1, "7e718b35", 0xE8B0C0, 0x3293E0, "4c8bdc5553498dab18fbffff4881ecd8050000", 19,
     0xEE8910, 0x2E03478, 0x2DE6898, 0, 0x54F07A, { 0x2606EA8, 0x2606EE8, 0x2606F10, 0x26071D0 },
     0x51D26F, 0x51D1DE, 0x51D1E9, 0x51D28B, 0x2DA65B8, 0x17B0, 0x17BC,
     0xC7583E, 0x34A420, 0x3618D0, 0x5D8,
     0x2A2AB18, 0x2A2A3A8, 0x39C780, 0x39C7C0, 0x3767A0, 0x377070, 0x1B7BB0, 0x382220, 0x395950, 0x379570, 0x1AC230,
-    0x200, 0x1128, 0x618 };
+    0x200, 0x1128, 0x618,
+    0x5934A0, 0xC3A02D, 0, 0, 0, { 0, 0, 0 }, 0 };
 static const Addrs* A = nullptr;
 
 // ---------------- Utilidades ----------------
@@ -707,6 +717,132 @@ static bool PatchElementAndStaff(bool& staff) {
     return element;
 }
 
+// ---------------- 1.5: alianzas, música de combate, guía de tareas y órdenes del menú de Community Fixes ----------------
+static wchar_t gSettingsPath[MAX_PATH];   // Saved\DNLModLoader\settings.ini: opciones del jugador (las cambia el menú del mod)
+static volatile LONG gCombatMusic = 0;    // 0 = sin música de combate (por defecto con Community Fixes)
+static bool gPreventAlliances = false;
+
+static bool WriteCode(void* p, const void* bytes, size_t n) {
+    DWORD old; if (!VirtualProtect(p, n, PAGE_EXECUTE_READWRITE, &old)) return false;
+    memcpy(p, bytes, n); VirtualProtect(p, n, old, &old); FlushInstructionCache(GetCurrentProcess(), p, n); return true;
+}
+// Sustituye un «call [rax+disp32]» de 6 bytes por «call puente; nop». El puente salta a 'target' (función C con los mismos argumentos).
+static bool RedirectIndirectCall(DWORD rva, const char* expectedHex, void* target) {
+    unsigned char want[8]; int n = HexToBytes(expectedHex, want);
+    unsigned char* call = (unsigned char*)gBase + rva;
+    if (n != 6 || memcmp(call, want, 6) != 0) return false;
+    unsigned char* t = AllocNear(call + 0x10000000, 32); if (!t) t = AllocNear((unsigned char*)gBase, 32);
+    if (!t || llabs((long long)(t - (call + 5))) > 0x7FFF0000LL) return false;
+    t[0] = 0xFF; t[1] = 0x25; *(uint32_t*)(t + 2) = 0; *(uint64_t*)(t + 6) = (uint64_t)target;   // jmp [rip+0] -> target
+    unsigned char code[6] = { 0xE8, 0, 0, 0, 0, 0x90 }; *(int32_t*)(code + 1) = (int32_t)(t - (call + 5));
+    return WriteCode(call, code, 6);
+}
+
+// Alianzas. El juego tiene la opción PreventTribeAlliances ([ServerSettings] de GameUserSettings.ini) pero nunca la aplica: se podían crear
+// alianzas igualmente. Con Community Fixes activo y la opción en True: crear una alianza no hace nada y AreTribesAllied (la que usan
+// IsAlliedWithOtherTeam y el resto del servidor) responde que no para las alianzas que ya existían.
+typedef bool (*AlliedFn)(void*, int, int);
+static AlliedFn gAlliedOrig = nullptr;
+static volatile LONG gLoggedAlliance = 0;
+static bool HookAreTribesAllied(void* gm, int a, int b) {
+    if (gCFActive && gPreventAlliances) return false;
+    return gAlliedOrig(gm, a, b);
+}
+static void HookNewAlliance(void* ps, void* name) {
+    if (gCFActive && gPreventAlliances) {
+        if (InterlockedIncrement(&gLoggedAlliance) <= 20) Log(L"alianzas: petición de crear una alianza rechazada (PreventTribeAlliances=True)");
+        return;
+    }
+    void** vt = *(void***)ps; reinterpret_cast<void (*)(void*, void*)>(vt[0x890 / 8])(ps, name);
+}
+static bool ReadPreventAlliances() {
+    wchar_t dir[MAX_PATH]; ExeDir(dir);
+    wchar_t ini[MAX_PATH]; swprintf_s(ini, L"%s\\..\\..\\Saved\\Config\\%s\\GameUserSettings.ini", dir, A->cfg);
+    wchar_t v[32]; GetPrivateProfileStringW(L"ServerSettings", L"PreventTribeAlliances", L"False", v, 32, ini);
+    return _wcsicmp(v, L"True") == 0 || wcscmp(v, L"1") == 0;
+}
+static bool PatchAlliances() {
+    gPreventAlliances = ReadPreventAlliances();
+    bool a = PatchJump(A->areTribesAllied, "48895c24084889742410574883ec20", (void*)&HookAreTribesAllied, 15, (void**)&gAlliedOrig);
+    bool b = RedirectIndirectCall(A->newAllianceCall, "ff9090080000", (void*)&HookNewAlliance);
+    if (!b) Log(L"alianzas: la llamada de crear alianza no es la esperada, no se toca");
+    return a && b;
+}
+
+// Música de combate (solo el juego). UPrimalGameData::GetCombatMusic elige CombatMusicDay (+0x1198) o CombatMusicNight (+0x11A0) según la
+// hora; quien la llama, si recibe nada, sigue con la música normal de la zona. Se sustituye entera por esta copia, que devuelve nada si
+// el jugador la tiene desactivada (por defecto con Community Fixes; se cambia desde el menú del mod: orden «CF.CombatMusic 0|1»).
+typedef void* (*DayInfoFn)(void*);
+static void* HookCombatMusic(void* gd, void* ctx) {
+    if (gCFActive && !gCombatMusic) return nullptr;
+    char* g = (char*)gd;
+    char* t = (char*)reinterpret_cast<DayInfoFn>(gBase + A->dayNightInfo)(ctx);
+    if (!t) return *(void**)(g + 0x1198);
+    float len = *(float*)(t + 0x4E4), start = *(float*)(t + 0x4DC), now = *(float*)(t + 0x450);
+    if (!(now > start / len)) return *(void**)(g + 0x11A0);
+    if (now < len * *(float*)(t + 0x4E0)) return *(void**)(g + 0x1198);
+    return *(void**)(g + 0x11A0);
+}
+static bool PatchCombatMusic() {
+    if (!A->combatMusic) return false;
+    return PatchJump(A->combatMusic, "40534883ec20488bd9488bcae8", (void*)&HookCombatMusic, 14, nullptr);
+}
+
+// Guía de tareas (solo el juego): la mujer con el cartel «pulsa O para abrir las tareas» es el panel TaskPermanentTxt de InfoWindowHUD.
+// El juego lo oculta al crearlo y lo muestra en tres sitios; con Community Fixes esos tres lo dejan oculto (visibilidad 2 = Hidden).
+// El resto de la ventana (tareas, avisos, desbloqueos) no cambia.
+static bool PatchQuestGuide() {
+    if (!A->guide[0] || !gCFActive) return false;
+    const struct { int at; unsigned char was; } site[3] = { { 4, 0 }, { 3, 3 }, { 4, 0 } };
+    const unsigned char op[3][3] = { { 0xC6, 0x44, 0x24 }, { 0xC6, 0x45, 0x18 }, { 0xC6, 0x44, 0x24 } };
+    for (int i = 0; i < 3; ++i) {
+        unsigned char* p = (unsigned char*)gBase + A->guide[i];
+        if (memcmp(p, op[i], 3) != 0 || p[site[i].at] != site[i].was) { Log(L"guía de tareas: el código no es el esperado, no se toca"); return false; }
+    }
+    unsigned char hidden = 2;
+    for (int i = 0; i < 3; ++i) if (!WriteCode((unsigned char*)gBase + A->guide[i] + site[i].at, &hidden, 1)) return false;
+    return true;
+}
+
+// Órdenes del menú de Community Fixes (solo el juego). Los Blueprints del mod llaman a ExecuteConsoleCommand con «CF.<Opción> <valor>»;
+// el cargador las atiende y guarda la opción en settings.ini. Las demás órdenes siguen su camino normal.
+typedef void (*ExecCmdFn)(void*, FStr*, void*);
+static ExecCmdFn gExecOrig = nullptr;
+static void LoadSettings() {
+    gCombatMusic = GetPrivateProfileIntW(L"CommunityFixes", L"CombatMusic", 0, gSettingsPath) ? 1 : 0;
+}
+// «CF.OpenMenu»: abre el menú de pausa como ESC (la ventana Teams del mod pide abrirlo con la tecla N). pc = el jugador local.
+typedef void (*ToggleMenuFn)(void*);
+static void OpenMenu(void* pc) {
+    static int ok = -1;
+    if (ok < 0) { unsigned char w[16]; int n = HexToBytes("40534883ec20488bd9", w); ok = (A->toggleMenu && memcmp(gBase + A->toggleMenu, w, n) == 0) ? 1 : 0;
+                  if (!ok) Log(L"CF.OpenMenu: OnToggleInGameMenu no es el esperado; no se usa"); }
+    if (!ok || !pc) return;
+    __try { ((ToggleMenuFn)(gBase + A->toggleMenu))(pc); } __except (EXCEPTION_EXECUTE_HANDLER) { Log(L"CF.OpenMenu: excepción al abrir el menú"); }
+}
+static void HookExecCmd(void* ctx, FStr* cmd, void* pc) {
+    const wchar_t* s = nullptr;
+    __try { if (cmd && cmd->Data && cmd->Num > 3) s = cmd->Data; } __except (EXCEPTION_EXECUTE_HANDLER) { s = nullptr; }
+    if (s && _wcsnicmp(s, L"CF.", 3) == 0) {
+        wchar_t key[64] = {}; int val = 0;
+        if (swscanf_s(s + 3, L"%63s %d", key, (unsigned)_countof(key), &val) >= 1) {
+            if (_wcsicmp(key, L"CombatMusic") == 0) {
+                gCombatMusic = val ? 1 : 0;
+                WritePrivateProfileStringW(L"CommunityFixes", L"CombatMusic", val ? L"1" : L"0", gSettingsPath);
+                Log(L"opción del jugador: música de combate %s", val ? L"activada" : L"desactivada");
+            } else if (_wcsicmp(key, L"OpenMenu") == 0) {
+                OpenMenu(pc);
+            } else Log(L"orden de Community Fixes desconocida: %s", key);
+        }
+        return;
+    }
+    gExecOrig(ctx, cmd, pc);
+}
+static bool PatchConsole() {
+    if (!A->execCmd) return false;
+    return PatchJump(A->execCmd, "40534883ec30498bc0488bda4d85c0", (void*)&HookExecCmd, 15, (void**)&gExecOrig);
+}
+
 static DWORD WINAPI Worker(LPVOID) {
     wchar_t dir[MAX_PATH]; ExeDir(dir);
     wchar_t saved[MAX_PATH]; swprintf_s(saved, L"%s\\..\\..\\Saved", dir); CreateDirectoryW(saved, nullptr);
@@ -734,6 +870,13 @@ static DWORD WINAPI Worker(LPVOID) {
         !trade ? L"NO" : gTradeEnabled ? L"se rehacen con su lista nueva al cargar (Community Fixes)" : L"sin cambios (Community Fixes no está activo)");
     Log(L"esencias de las armaduras de llamas %s; calidad del bastón en el hechizo empuñado %s%s", element ? L"sí" : L"NO", staff ? L"sí" : L"NO",
         gCFActive ? L"" : L" (sin efecto: Community Fixes no está activo)");
+    swprintf_s(gSettingsPath, L"%s\\settings.ini", logDir); LoadSettings();
+    bool alliances = PatchAlliances();
+    bool music = PatchCombatMusic(), guide = PatchQuestGuide(), console = PatchConsole();
+    Log(L"alianzas %s (PreventTribeAlliances=%s); música de combate %s; guía de tareas %s; órdenes del menú %s",
+        alliances ? L"enganchadas" : L"NO", gPreventAlliances ? L"True" : L"False",
+        !A->combatMusic ? L"(no aplica)" : !music ? L"NO" : !gCFActive ? L"sin cambios" : gCombatMusic ? L"activada por el jugador" : L"desactivada",
+        !A->guide[0] ? L"(no aplica)" : guide ? L"oculta" : L"sin cambios", !A->execCmd ? L"(no aplica)" : console ? L"sí" : L"NO");
     return 0;
 }
 

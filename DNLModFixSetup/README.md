@@ -63,3 +63,9 @@ Contra el juego real solo se probó `--status`, que no escribe nada: detecta la 
 - Comprobado: `--status` contra el juego real (solo lectura: «Installed 1.4») y `--snapshot` en los dos idiomas (el texto cabe).
 - `build\DNLModFixSetup.exe`, md5 `719864ed9817112e4b3b697bc7c4f571`. El anterior quedó en `C:\DNL_CommunityFixes\backups\DNLModFixSetup_1.3_before_1.4.exe`.
 - Sin publicar: ni en GitHub ni en otro sitio.
+
+## Versión 1.6 (3-dic-2026)
+
+- Lleva el cargador 1.6 (incluye la 1.5: alianzas, música de combate, guía de tareas y órdenes del menú; y la orden CF.OpenMenu de la tecla N de Teams). Probado por el autor en el juego.
+- Comprobado: `--status` contra el juego real (solo lectura: «Installed 1.6»).
+- `build\DNLModFixSetup.exe`, md5 `344a1c5bc150fea910668b3c44d7dbeb`. El anterior quedó en `C:\DNL_CommunityFixes\backups\DNLModFixSetup_1.4_before_1.6.exe`.
