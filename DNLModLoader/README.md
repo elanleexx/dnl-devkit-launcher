@@ -349,3 +349,49 @@ Herramientas nuevas: `tools\strxref.py` (quién usa un texto: registros de funci
 **Orden CF.OpenMenu (juego).** Abre el menú de pausa igual que ESC llamando a AShooterPlayerController::OnToggleInGameMenu (0x58CD20, comprueba el prólogo 40534883ec20488bd9). La usa la tecla N de Teams (Community Fixes v0.15). En el servidor no aplica.
 
 Publicada en GitHub junto con la 1.5 como DNL Mod Fix 1.6. Instalada en el juego del usuario el 3-dic-2026 (con su permiso y el juego cerrado); Teams con la tecla N probado por el autor: correcto.
+
+## Versión 1.7 (3-dic-2026)
+
+**Teams de Community Fixes (juego y servidor dedicado, solo con Community Fixes activo).** El gestor de equipos del mod manda cada segundo `CF.TeamMap tt:equipo:daño,...` (en el servidor con los datos guardados y en cada cliente con los replicados). Entre tribus o jugadores sueltos del mismo equipo:
+
+- `AShooterGameMode::AreTribesAllied` (juego 0x52C9A0, servidor 0x5934A0) responde que son aliados, aunque `PreventTribeAlliances` esté activo (los equipos no son alianzas de tribu).
+- Las funciones hoja «¿es de este equipo?» dan acceso como en una tribu: estructuras (juego 0x4424F0, servidor 0x4AD3E0, `cmp [rcx-0x234], edx`) y personajes/criaturas (juego 0x212310, servidor 0x276F00, `cmp [rcx-0x414], edx`). Se sustituyen por un salto de 14 bytes (caben en su relleno int3).
+- Si el equipo tiene el daño entre miembros desactivado, `AShooterGameMode::AdjustDamage` (juego 0x529140, servidor 0x58FF80; la llama `APrimalCharacter::AdjustDamage` para jugadores y criaturas) deja el daño a 0. La función es corta y sin direcciones relativas a RIP: se copia entera (0x57 bytes) y la copia hace de original. Equipo de la víctima y del instigador (o del causante): `AActor::TargetingTeam` (juego +0x21C, servidor +0x2DC).
+- Servidor dedicado: su `execExecuteConsoleCommand` (0x19592D0) lleva la función dentro. En 0x1959486 (`test r11, r11; jne`) un salto de 5 bytes lleva a un puente que llama a la misma rutina de órdenes `CF.` y, si era una, sigue en la limpieza de la cadena (0x19594E4).
+
+Cómo se encontró: en el DevKit, `ACustomGameMode::AdjustDamage` (llama al evento OnAdjustDamage) y su padre `AShooterGameMode::AdjustDamage` (ranura 0xC38 de la tabla del modo de juego), llamada solo desde `APrimalCharacter::AdjustDamage`; en el juego y el servidor, por su patrón de bytes (único en cada uno). El daño a estructuras no pasa por ahí (no cambia).
+
+**Torres elementales apilables (juego y servidor, con Community Fixes).** Tras cargar los mods, `UPrimalItem::MaxItemQuantity` (+0x73C; mismo desplazamiento en el DevKit, el juego y el servidor, visto en GetMaxItemQuantity y CanStackWithItem) pasa de 1 a 100 en la torre elemental pequeña (`DAL_PrimalItemStructure_ElementTower_SmallAuto`) y de 3 a 100 en la forja elemental (`DAL_PrimalItemStructure_ElementStove`). Se cambia el objeto por defecto de la clase original (cargado con StaticLoadObject, como los GameDataPlus), solo si tiene el valor esperado; así se apilan también las que ya tienen los jugadores. La durabilidad no impide apilar (CanStackWithItem solo rechaza objetos rotos).
+
+CORRECTO en partida (GiveItem, 3-dic-2026). Los cambios de equipos de esta versión siguen pendientes de prueba en partida.
+
+**Luces de las torres elementales (rendimiento, 4-dic-2026).** Cada efecto de elemento de la torre
+(`DAL_Special_ElementalTower_<Wind|Fire|Earth|Water|Dark|Light>`) tiene un emisor con `ParticleModuleLight` en todos sus LOD:
+cada partícula es una luz dinámica (5 por segundo, unas 7 vivas por elemento, 2 elementos por torre: ~14 luces por torre a menos
+de 100 m, 2 entre 100 y 200 m). Con muchas torres son cientos de luces. Tras cargar los mods, el cargador (solo en el cliente)
+pone `SpawnFraction` de `ParticleModuleLight_1` a 0 en los seis sistemas (float en +0x34 de `UParticleModuleLight`; offset leído
+del registro de la propiedad, igual en juego y servidor). Las partículas se ven igual; solo desaparecen las luces dinámicas.
+Si el valor no es el de fábrica (1,0) no se toca. CORRECTO en partida (4-dic-2026): 70-80 FPS con unas 20 torres.
+
+**Torres por grupos (5-dic-2026).** Con Community Fixes activo, el menú radial de una torre elemental (si el jugador ya ve su
+interruptor, es decir, es de su equipo y su rango le deja activar estructuras) gana seis opciones: «Turn ON/OFF towers within
+30/60/100 m». En el servidor (o anfitrión) enciende o apaga las torres del mismo equipo a esa distancia en las que el jugador tiene
+ese permiso, usando el interruptor propio de cada torre (opción 0x1775 de TryMultiUse: invierte bIsActivate y llama a
+ActivateParticles, que es NetMulticast). Además el interruptor individual pasa a comprobar el permiso en el servidor (antes solo lo
+ocultaba el menú). Se enganchan las entradas de la tabla virtual de APrimalStructure_ElementTower: GetMultiUseEntries (juego
+0x4207D0 / servidor 0x48B080) y TryMultiUse (0x4216C0 / 0x48BDC0). Permiso: AShooterPlayerState::AllowTribeGroupPermission(PS,
+STRUCTUREACTIVATE, torre) (0x5D5300 / 0x639250; dueño y administradores siempre pueden). Las torres se buscan en la lista de actores
+del nivel de la torre (offset hallado en la primera llamada). CORRECTO en partida (5-dic-2026).
+
+**Efectos por golpe y diagnóstico de eventos (5-dic-2026).** Se engancha AActor::ProcessEvent (juego 0x1475580, servidor
+0x138C330; prólogo de 20 bytes). Con Community Fixes activo limita `ShooterPlayerController.ClientAddFloatingDamageText` a 20 por
+segundo y `PrimalCharacter.PlayHitEffectPoint` a uno cada 0,1 s por personaje: las torres de rayo golpean ~180 veces por segundo y
+cada golpe creaba un número y un efecto (FPS de ~130 a ~40, medido). Las funciones se reconocen por nombre (GNames: juego 0x3330830,
+servidor 0x2E99078; FNameEntry con el texto en +0x10). Si existe `DNLModLoader.profile` junto al ejecutable, cada 2 s se escriben
+en el registro las funciones y clases con más eventos (diagnóstico; borrar el fichero para quitarlo).
+
+**Partículas de torre (5-dic-2026).** Solo en el cliente se engancha `UGameplayStatics::SpawnEmitterAtLocation` (juego 0x155FD80,
+prólogo de 23 bytes; es la que enlaza OnSystemFinished con WorldSettings.PooledParticleSystemFinished). Para el fogonazo del disparo
+(`DAL_Special_ElementalTower_EnergyBall_attack_cast`) y la chispa de impacto (`dnl_material_bullet02`) devuelve nulo si ya se creó
+otra igual a menos de 2,5 m hace menos de 0,15 s, o si van más de 30 en el último segundo. El llamador 0x74785B, que no comprueba el
+nulo, nunca se limita. Con criatura atacando a las torres: ~60 -> ~69 FPS de media (sin ataque ~87). CORRECTO en partida.

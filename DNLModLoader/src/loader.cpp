@@ -18,9 +18,10 @@
 #include <cstdio>
 #include <cstdint>
 #include <cwchar>
+#include <intrin.h>
 #include "version_exports.h"
 
-static const wchar_t* kVersion = L"1.6";
+static const wchar_t* kVersion = L"1.7";
 static FILE* gLog = nullptr;
 static CRITICAL_SECTION gLogLock;
 static char* gBase = nullptr;
@@ -72,6 +73,9 @@ struct Addrs {
     DWORD guide[3];          // los tres «mov byte [..], visibilidad» con los que InfoWindowHUD muestra TaskPermanentTxt
     // 1.6: AShooterPlayerController::OnToggleInGameMenu (lo que hace ESC). Orden «CF.OpenMenu» (tecla N de Teams).
     DWORD toggleMenu;
+    // 1.7 (Teams de Community Fixes, ver PatchTeams): AShooterGameMode::AdjustDamage, las dos funciones «¿es de este equipo?» (estructuras y
+    // personajes/criaturas), AActor::TargetingTeam y, solo en el servidor, el ExecuteConsoleCommand que el compilador metió en su exec.
+    DWORD adjustDamage, leafStruct, leafChar, teamOff, execInline;
 };
 static const Addrs kGame = { L"DNL.exe", 0x5DC9271D, L"WindowsNoEditor",
     0x4E5010, 0x2EC4E70, 0x1801982, "7e20488d55c0e8", 0xE3F720, 0x2C28C0, "488bc45553488d68a14881ecd8000000", 16,
@@ -80,7 +84,8 @@ static const Addrs kGame = { L"DNL.exe", 0x5DC9271D, L"WindowsNoEditor",
     0x2F5B21, 0x2E44C0, 0x2FC890, 0x510,
     0x2E852F8, 0x2E85A68, 0x338310, 0x338350, 0x311D70, 0x312580, 0x153210, 0x31DD60, 0x3313D0, 0x3149E0, 0x1479C0,
     0x140, 0x1068, 0x558,
-    0x52C9A0, 0xBDDC5D, 0x2C4C90, 0x2CD2D0, 0x16334A0, { 0x1AF971, 0x1B04B4, 0x565A67 }, 0x58CD20 };
+    0x52C9A0, 0xBDDC5D, 0x2C4C90, 0x2CD2D0, 0x16334A0, { 0x1AF971, 0x1B04B4, 0x565A67 }, 0x58CD20,
+    0x529140, 0x4424F0, 0x212310, 0x21C, 0 };
 static const Addrs kServer = { L"DNLServer.exe", 0x5DC92A95, L"WindowsServer",
     0x54EAE0, 0x2A69E48, 0x167CAD1, "7e718b35", 0xE8B0C0, 0x3293E0, "4c8bdc5553498dab18fbffff4881ecd8050000", 19,
     0xEE8910, 0x2E03478, 0x2DE6898, 0, 0x54F07A, { 0x2606EA8, 0x2606EE8, 0x2606F10, 0x26071D0 },
@@ -88,7 +93,8 @@ static const Addrs kServer = { L"DNLServer.exe", 0x5DC92A95, L"WindowsServer",
     0xC7583E, 0x34A420, 0x3618D0, 0x5D8,
     0x2A2AB18, 0x2A2A3A8, 0x39C780, 0x39C7C0, 0x3767A0, 0x377070, 0x1B7BB0, 0x382220, 0x395950, 0x379570, 0x1AC230,
     0x200, 0x1128, 0x618,
-    0x5934A0, 0xC3A02D, 0, 0, 0, { 0, 0, 0 }, 0 };
+    0x5934A0, 0xC3A02D, 0, 0, 0, { 0, 0, 0 }, 0,
+    0x58FF80, 0x4AD3E0, 0x276F00, 0x2DC, 0x1959486 };
 static const Addrs* A = nullptr;
 
 // ---------------- Utilidades ----------------
@@ -464,6 +470,60 @@ static uint64_t HookTechInit(void* gd, uint64_t a2, uint64_t a3, uint64_t a4) {
     return r;
 }
 
+// ---------------- 1.7: objetos del juego que se apilan (Community Fixes) ----------------
+// UPrimalItem::MaxItemQuantity está en +0x73C (igual en el DevKit, el juego y el servidor: GetMaxItemQuantity y CanStackWithItem).
+// Se cambia en el objeto por defecto de la clase original tras cargar los mods: así se apilan también las que ya tienen los jugadores.
+// Solo si el valor es el original esperado.
+static bool gCFActive = false;
+struct StackFix { const wchar_t* path; int was, want; };
+static const StackFix kStackFixes[] = {
+    { L"/Game/Mods/DarkAndLight/PrimalEarth/CoreBlueprints/Items/Structure/arrangement/DAL_PrimalItemStructure_ElementTower_SmallAuto.Default__DAL_PrimalItemStructure_ElementTower_SmallAuto_C", 1, 100 },
+    { L"/Game/Mods/DarkAndLight/PrimalEarth/CoreBlueprints/Items/Structure/arrangement/DAL_PrimalItemStructure_ElementStove.Default__DAL_PrimalItemStructure_ElementStove_C", 3, 100 },
+};
+static bool gStacksDone = false;
+static void PatchItemStacks() {
+    if (gStacksDone || !gCFActive) return;
+    gStacksDone = true;
+    StaticLoadObjectFn load = (StaticLoadObjectFn)(gBase + A->staticLoadObject); void* objCls = UObjectClass();
+    for (const StackFix& f : kStackFixes) {
+        const wchar_t* nm = wcsrchr(f.path, L'.') + 1;
+        char* cdo = (char*)load(objCls, nullptr, f.path, nullptr, 0, nullptr, true);
+        int* q = cdo ? (int*)(cdo + 0x73C) : nullptr;
+        if (!q || !Readable(q, 4)) { Log(L"apilado: %s no se pudo cargar", nm); continue; }
+        if (*q == f.was) { *q = f.want; Log(L"apilado: %s %d -> %d", nm, f.was, f.want); }
+        else Log(L"apilado: %s tiene %d (se esperaba %d): no se toca", nm, *q, f.was);
+    }
+}
+
+// Community Fixes (1.7): rendimiento de las torres elementales. Cada efecto de elemento (DAL_Special_ElementalTower_<elemento>)
+// tiene un emisor con ParticleModuleLight (ParticleModuleLight_1, en todos los LOD): cada partícula es una luz dinámica
+// (5 por segundo, unas 7 vivas por elemento y 2 elementos por torre: ~14 luces por torre a menos de 100 m). Con muchas torres
+// son cientos de luces y baja mucho el FPS. Se pone SpawnFraction (float, +0x34 en UParticleModuleLight, igual en juego y
+// servidor; registro de la propiedad en 0x20F33A9 del juego) a 0: el efecto se sigue viendo igual, pero sin luces dinámicas.
+// Solo cambia algo en el cliente (el servidor no dibuja partículas). Se lee en cada aparición de partícula: vale al momento.
+static const float kTowerLightFraction = 0.0f;
+static bool gTowerLightsDone = false;
+static void PatchTowerLights() {
+    if (gTowerLightsDone || !gCFActive || A != &kGame) return;
+    gTowerLightsDone = true;
+    static const wchar_t* kEl[] = { L"Wind", L"Fire", L"Earth", L"Water", L"Dark", L"Light" };
+    StaticLoadObjectFn load = (StaticLoadObjectFn)(gBase + A->staticLoadObject); void* objCls = UObjectClass();
+    int done = 0;
+    for (const wchar_t* el : kEl) {
+        wchar_t sys[300], path[340];
+        swprintf(sys, 300, L"/Game/Mods/DarkAndLight/effect/Particles/Particles_Fight/DAL_Special_ElementalTower/DAL_Special_ElementalTower_%s.DAL_Special_ElementalTower_%s", el, el);
+        if (!load(objCls, nullptr, sys, nullptr, 0, nullptr, true)) { Log(L"luces de torre: %s no se pudo cargar", el); continue; }
+        swprintf(path, 340, L"%s.ParticleModuleLight_1", sys);
+        char* mod = (char*)load(objCls, nullptr, path, nullptr, 0, nullptr, true);
+        if (!mod) { swprintf(path, 340, L"%s:ParticleModuleLight_1", sys); mod = (char*)load(objCls, nullptr, path, nullptr, 0, nullptr, true); }
+        float* f = mod ? (float*)(mod + 0x34) : nullptr;
+        if (!f || !Readable(f, 4)) { Log(L"luces de torre: %s sin módulo de luz", el); continue; }
+        if (*f == 1.0f) { *f = kTowerLightFraction; done++; }
+        else Log(L"luces de torre: %s tiene %.3f (se esperaba 1): no se toca", el, *f);
+    }
+    Log(L"luces de torre: %d de 6 efectos sin luces dinámicas", done);
+}
+
 // ---------------- Gancho de LoadGameMods ----------------
 typedef uint64_t (*LoadModsFn)(void* self, uint64_t mods, uint64_t flag, uint64_t a4);
 static LoadModsFn gOriginal = nullptr;
@@ -481,6 +541,8 @@ static uint64_t HookLoadMods(void* self, uint64_t a2, uint64_t a3, uint64_t a4) 
     uint64_t r = gOriginal(self, useMine ? (uint64_t)&mine : a2, a3, a4);
     InterlockedExchange(&gInLoadMods, 0);
     Log(L"  fin de la carga de mods (resultado %llu)", (unsigned long long)(r & 0xFF));
+    __try { PatchItemStacks(); } __except (EXCEPTION_EXECUTE_HANDLER) { Log(L"  (error al cambiar el apilado de objetos)"); }
+    __try { PatchTowerLights(); } __except (EXCEPTION_EXECUTE_HANDLER) { Log(L"  (error al quitar las luces de las torres)"); }
     return r;
 }
 static bool InstallLoadModsHook() {
@@ -616,7 +678,6 @@ typedef int (*IncQtyFn)(void*, int, bool, bool, bool, bool, bool);
 typedef void (*UpdateFn)(void*, bool);
 static CanUseFn gEssCanUseOrig = nullptr; static UsedFn gEssUsedOrig = nullptr;
 static ItemFn gEquippedOrig = nullptr, gUnequippedOrig = nullptr;
-static bool gCFActive = false;
 static volatile LONG gLogged021 = 0, gLogged016 = 0;
 template <class T> static T& F(void* o, DWORD off) { return *reinterpret_cast<T*>(static_cast<char*>(o) + off); }
 
@@ -744,7 +805,9 @@ static bool RedirectIndirectCall(DWORD rva, const char* expectedHex, void* targe
 typedef bool (*AlliedFn)(void*, int, int);
 static AlliedFn gAlliedOrig = nullptr;
 static volatile LONG gLoggedAlliance = 0;
+static bool SameCFTeam(int a, int b, bool* dmgOff);
 static bool HookAreTribesAllied(void* gm, int a, int b) {
+    if (gCFActive && a != b && SameCFTeam(a, b, nullptr)) return true;   // 1.7: equipos de Community Fixes
     if (gCFActive && gPreventAlliances) return false;
     return gAlliedOrig(gm, a, b);
 }
@@ -820,10 +883,13 @@ static void OpenMenu(void* pc) {
     if (!ok || !pc) return;
     __try { ((ToggleMenuFn)(gBase + A->toggleMenu))(pc); } __except (EXCEPTION_EXECUTE_HANDLER) { Log(L"CF.OpenMenu: excepción al abrir el menú"); }
 }
-static void HookExecCmd(void* ctx, FStr* cmd, void* pc) {
+static void SetTeamMap(const wchar_t* list);
+// Atiende «CF.<orden>»; devuelve false si no es una orden del mod (sigue su camino normal).
+static bool HandleCF(FStr* cmd, void* pc) {
     const wchar_t* s = nullptr;
     __try { if (cmd && cmd->Data && cmd->Num > 3) s = cmd->Data; } __except (EXCEPTION_EXECUTE_HANDLER) { s = nullptr; }
     if (s && _wcsnicmp(s, L"CF.", 3) == 0) {
+        if (_wcsnicmp(s + 3, L"TeamMap", 7) == 0 && (s[10] == L' ' || s[10] == 0)) { SetTeamMap(s[10] ? s + 11 : L""); return true; }
         wchar_t key[64] = {}; int val = 0;
         if (swscanf_s(s + 3, L"%63s %d", key, (unsigned)_countof(key), &val) >= 1) {
             if (_wcsicmp(key, L"CombatMusic") == 0) {
@@ -834,13 +900,465 @@ static void HookExecCmd(void* ctx, FStr* cmd, void* pc) {
                 OpenMenu(pc);
             } else Log(L"orden de Community Fixes desconocida: %s", key);
         }
-        return;
+        return true;
     }
+    return false;
+}
+static void HookExecCmd(void* ctx, FStr* cmd, void* pc) {
+    if (HandleCF(cmd, pc)) return;
     gExecOrig(ctx, cmd, pc);
 }
 static bool PatchConsole() {
     if (!A->execCmd) return false;
     return PatchJump(A->execCmd, "40534883ec30498bc0488bda4d85c0", (void*)&HookExecCmd, 15, (void**)&gExecOrig);
+}
+
+// ---------------- 1.7: Teams de Community Fixes ----------------
+// El gestor de equipos del mod (CF_TeamsManager_BP) manda cada segundo «CF.TeamMap tt:equipo:daño,...»: una entrada por tribu o jugador sin
+// tribu (su TargetingTeam) que está en un equipo; daño 1 = el equipo permite el daño entre sus miembros. Con eso, entre unidades del mismo
+// equipo: AreTribesAllied dice que son aliados, las comprobaciones «¿es de este equipo?» de estructuras y criaturas dan acceso como en
+// una tribu y, si el equipo no permite el daño, AShooterGameMode::AdjustDamage lo deja a 0. Todo solo con Community Fixes activo.
+struct TeamEnt { int tt, team, dmg; };
+static const int kMaxTeamEnts = 512;
+static TeamEnt gTM[2][kMaxTeamEnts]; static volatile LONG gTMN[2] = { 0, 0 }; static volatile LONG gTMCur = 0;
+static volatile LONG gTeamLogs = 0;
+static const TeamEnt* FindTeam(int tt) {
+    LONG c = gTMCur; LONG n = gTMN[c];
+    for (LONG i = 0; i < n; ++i) if (gTM[c][i].tt == tt) return &gTM[c][i];
+    return nullptr;
+}
+static bool SameCFTeam(int a, int b, bool* dmgOff) {
+    if (!a || !b || a == b) return false;
+    const TeamEnt* x = FindTeam(a); if (!x) return false;
+    const TeamEnt* y = FindTeam(b); if (!y || x->team != y->team) return false;
+    if (dmgOff) *dmgOff = x->dmg == 0;
+    return true;
+}
+static void SetTeamMap(const wchar_t* list) {
+    LONG nx = 1 - gTMCur; LONG n = 0;
+    for (const wchar_t* p = list; *p && n < kMaxTeamEnts; ) {
+        int tt = 0, team = 0, dmg = 0;
+        if (swscanf_s(p, L"%d:%d:%d", &tt, &team, &dmg) == 3 && tt && team) { gTM[nx][n].tt = tt; gTM[nx][n].team = team; gTM[nx][n].dmg = dmg; ++n; }
+        const wchar_t* c = wcschr(p, L','); if (!c) break; p = c + 1;
+    }
+    LONG cur = gTMCur; bool same = gTMN[cur] == n && memcmp(gTM[cur], gTM[nx], n * sizeof(TeamEnt)) == 0;
+    gTMN[nx] = n; InterlockedExchange(&gTMCur, nx);
+    if (!same && InterlockedIncrement(&gTeamLogs) <= 200) Log(L"equipos: %d tribus o jugadores en algún equipo", (int)n);
+}
+static int TeamOfActor(void* a) { return *(int*)((char*)a + A->teamOff); }
+
+// AShooterGameMode::AdjustDamage(this, AActor* víctima, float& daño, const FDamageEvent&, AController* instigador, AActor* causante).
+// Es corta y no usa direcciones relativas a RIP: se copia entera y la copia hace de original.
+typedef void (*AdjustFn)(void*, void*, float*, void*, void*, void*);
+static AdjustFn gAdjustOrig = nullptr; static volatile LONG gDmgLogs = 0;
+static void HookAdjustDamage(void* gm, void* victim, float* dmg, void* ev, void* inst, void* causer) {
+    if (gCFActive && victim && dmg && gTMN[gTMCur] > 0) {
+        __try {
+            if (*dmg > 0.f) {
+                int vt = TeamOfActor(victim); int at = inst ? TeamOfActor(inst) : causer ? TeamOfActor(causer) : 0;
+                bool off = false;
+                if (SameCFTeam(vt, at, &off) && off) {
+                    *dmg = 0.f;
+                    if (InterlockedIncrement(&gDmgLogs) <= 20) Log(L"equipos: daño entre miembros del mismo equipo anulado (%d -> %d)", at, vt);
+                }
+            }
+        } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    }
+    gAdjustOrig(gm, victim, dmg, ev, inst, causer);
+}
+// «¿Es de este equipo?» (interfaz de estructuras: equipo en this-0x234; de personajes y criaturas: this-0x414).
+static bool HookLeafStruct(char* self, int team) { int own = *(int*)(self - 0x234); return own == team || (gCFActive && SameCFTeam(own, team, nullptr)); }
+static bool HookLeafChar(char* self, int team) { int own = *(int*)(self - 0x414); return own == team || (gCFActive && SameCFTeam(own, team, nullptr)); }
+
+// Servidor dedicado: su exec de ExecuteConsoleCommand lleva la función dentro. En «test r11, r11; jne» (r11 = jugador, la orden en
+// [rsp+0x20]) se salta a un puente que llama a HandleCF y, si era una orden del mod, sigue en la limpieza de la cadena.
+static bool ServerCF(FStr* cmd, void* pc) { return HandleCF(cmd, pc); }
+static bool PatchServerConsole() {
+    if (!A->execInline) return false;
+    unsigned char* site = (unsigned char*)gBase + A->execInline;
+    const unsigned char want[] = { 0x4D, 0x85, 0xDB, 0x75, 0x14 }, cont[] = { 0x4D, 0x8B, 0x13 };
+    if (memcmp(site, want, 5) != 0 || memcmp(site + 0x19, cont, 3) != 0) { Log(L"  ExecuteConsoleCommand del servidor no es el esperado"); return false; }
+    unsigned char* t = AllocNear(site, 96); if (!t || llabs((long long)(t - (site + 5))) > 0x7FFF0000LL) return false;
+    unsigned char c[] = {
+        0x41, 0x53, 0x48, 0x83, 0xEC, 0x28, 0x48, 0x8D, 0x4C, 0x24, 0x50, 0x4C, 0x89, 0xDA,   // push r11; sub rsp,28; lea rcx,[rsp+50]; mov rdx,r11
+        0x48, 0xB8, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xD0,                                         // mov rax, ServerCF; call rax
+        0x48, 0x83, 0xC4, 0x28, 0x41, 0x5B, 0x84, 0xC0, 0x75, 0x21,                             // add rsp,28; pop r11; test al,al; jnz hecho
+        0x4D, 0x85, 0xDB, 0x75, 0x0E,                                                           // test r11,r11; jnz sigue
+        0xFF, 0x25, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,                                         // jmp sin jugador (site+5)
+        0xFF, 0x25, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,                                         // sigue: jmp site+0x19
+        0xFF, 0x25, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };                                       // hecho: jmp site+0x5E
+    static_assert(sizeof(c) == 83, "puente");
+    *(uint64_t*)(c + 16) = (uint64_t)&ServerCF;
+    *(uint64_t*)(c + 47) = (uint64_t)(site + 5); *(uint64_t*)(c + 61) = (uint64_t)(site + 0x19); *(uint64_t*)(c + 75) = (uint64_t)(site + 0x5E);
+    memcpy(t, c, sizeof(c)); FlushInstructionCache(GetCurrentProcess(), t, sizeof(c));
+    unsigned char j[5] = { 0xE9 }; *(int32_t*)(j + 1) = (int32_t)(t - (site + 5));
+    return WriteCode(site, j, 5);
+}
+static bool PatchTeams(bool& dmg, bool& perms, bool& srvCmd) {
+    dmg = perms = srvCmd = false;
+    if (!A->adjustDamage) return false;
+    static const char* kAdjHex = "4885d2745148895c2408574883ec20488b02488bf9488bca498bd8ff901007000084c07427488b4c24584885c9741d488b01ff900807000084c07410f30f1087";
+    unsigned char* f = (unsigned char*)gBase + A->adjustDamage; unsigned char want[80]; int n = HexToBytes(kAdjHex, want);
+    if (memcmp(f, want, n) == 0 && f[0x56] == 0xC3) {
+        unsigned char* copy = (unsigned char*)VirtualAlloc(nullptr, 0x60, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+        if (copy) { memcpy(copy, f, 0x57); gAdjustOrig = (AdjustFn)copy; dmg = PatchJump(A->adjustDamage, "4885d2745148895c2408574883ec20", (void*)&HookAdjustDamage, 15, nullptr); }
+    } else Log(L"  AdjustDamage no es la esperada: no se toca");
+    bool s1 = PatchJump(A->leafStruct, "3991ccfdffff0f94c0c3cccccccc", (void*)&HookLeafStruct, 14, nullptr);
+    bool s2 = PatchJump(A->leafChar, "3991ecfbffff0f94c0c3cccccccc", (void*)&HookLeafChar, 14, nullptr);
+    perms = s1 && s2;
+    srvCmd = A->execInline ? PatchServerConsole() : (A->execCmd != 0);
+    return dmg && perms;
+}
+
+// ---------------- Community Fixes (1.7): encender y apagar torres elementales por grupos ----------------
+// APrimalStructure_ElementTower (tabla virtual con una sola copia; las torres de Blueprint la comparten):
+//   GetMultiUseEntries(this, PC, TArray<FMultiUseEntry>&) — juego 0x4207D0 (entrada 0x2EB2A60), servidor 0x48B080 (0x2A57520).
+//     Solo da opciones si el PC tiene pawn y es del equipo de la torre y AShooterPlayerState::AllowTribeGroupPermission(PS,
+//     STRUCTUREACTIVATE=0, torre) (juego 0x5D5300, servidor 0x639250; PS en PC+0x460 / +0x520). La opción 0x1775 es el interruptor
+//     propio de la torre (bIsActivate, bit 2 del byte +0x1164 / +0x1224). Al final llama a la del padre.
+//   TryMultiUse(this, PC, índice) — juego 0x4216C0 (entrada 0x2EB2F20), servidor 0x48BDC0 (0x2A579E0). 0x1775 invierte bIsActivate y
+//     llama a ActivateParticles (NetMulticast fiable: lo aplica en todos). No comprueba permisos (el menú sí).
+// Posición: AActor::RootComponent (+0x258 / +0x318) -> USceneComponent::ComponentToWorld (+0x120 / +0x1E0), Translation +0x10.
+// FMultiUseEntry: 0x40 bytes; FString UseString en +0x08, UseIndex en +0x18.
+// Lo que se añade (solo con Community Fixes activo): seis opciones junto al interruptor («Turn ON/OFF towers within 30/60/100 m»)
+// que encienden o apagan las torres del mismo equipo a esa distancia en las que el jugador tiene permiso (rango de la tribu: activar
+// estructuras), usando el propio interruptor de cada torre. Además el interruptor individual comprueba ese permiso en el servidor.
+struct TowerAddrs { DWORD gmueSlot, gmue, tmuSlot, tmu, allow, psOff, actBitOff, rootOff, locOff; };
+static const TowerAddrs kTowerGame   = { 0x2EB2A60, 0x4207D0, 0x2EB2F20, 0x4216C0, 0x5D5300, 0x460, 0x1164, 0x258, 0x130 };
+static const TowerAddrs kTowerServer = { 0x2A57520, 0x48B080, 0x2A579E0, 0x48BDC0, 0x639250, 0x520, 0x1224, 0x318, 0x1F0 };
+static const TowerAddrs* TA = nullptr;
+static const int kTowerToggle = 0x1775, kTowerGroupBase = 0xCF30;   // 0xCF30..32 = encender 30/60/100 m; 0xCF33..35 = apagar
+static const float kTowerRanges[3] = { 3000.f, 6000.f, 10000.f };
+static const wchar_t* kTowerLabels[6] = { L"Turn ON towers within 30 m", L"Turn ON towers within 60 m", L"Turn ON towers within 100 m",
+                                          L"Turn OFF towers within 30 m", L"Turn OFF towers within 60 m", L"Turn OFF towers within 100 m" };
+typedef uint64_t (*GmueFn)(void* self, void* pc, RawArray* entries);
+typedef bool (*TmuFn)(void* self, void* pc, int index);
+typedef bool (*AllowFn)(void* ps, int perm, void* onObject);
+static GmueFn gGmueOrig = nullptr; static TmuFn gTmuOrig = nullptr;
+static int gLevelActorsOff = -1;   // TArray<AActor*> Actors de ULevel (se busca la primera vez: el que contiene la torre)
+
+static bool TowerAllowed(void* pc, void* tower) {
+    void* ps = (void*)Q((char*)pc + TA->psOff);
+    if (!ps) return false;
+    if (*(int*)((char*)pc + A->teamOff) != *(int*)((char*)tower + A->teamOff)) return false;
+    return ((AllowFn)(gBase + TA->allow))(ps, 0, tower);
+}
+static bool TowerLoc(void* actor, float out[3]) {
+    char* root = (char*)Q((char*)actor + TA->rootOff);
+    if (!root || !Readable(root + TA->locOff, 12)) return false;
+    memcpy(out, root + TA->locOff, 12); return true;
+}
+static RawArray* LevelActors(void* tower) {
+    char* level = (char*)Q((char*)tower + 0x20);   // Outer de un actor = su ULevel
+    if (!level) return nullptr;
+    if (gLevelActorsOff < 0) {
+        for (int off = 0x28; off <= 0x200 && gLevelActorsOff < 0; off += 8) {
+            RawArray* a = (RawArray*)(level + off);
+            if (!Readable(a, 16) || !a->Data || a->Num <= 0 || a->Num > a->Max || a->Max > 2000000 || !Readable(a->Data, (size_t)a->Num * 8)) continue;
+            for (int i = 0; i < a->Num; ++i) if (((void**)a->Data)[i] == tower) { gLevelActorsOff = off; break; }
+        }
+        Log(gLevelActorsOff >= 0 ? L"torres: lista de actores del nivel en +0x%X" : L"torres: no se encontró la lista de actores del nivel (%d)", gLevelActorsOff);
+        if (gLevelActorsOff < 0) { gLevelActorsOff = -2; return nullptr; }
+    }
+    if (gLevelActorsOff < 0) return nullptr;
+    return (RawArray*)(level + gLevelActorsOff);
+}
+static void TowerGroup(void* tower, void* pc, bool on, float range) {
+    float c[3]; if (!TowerLoc(tower, c)) return;
+    RawArray* acts = LevelActors(tower); if (!acts) return;
+    uint64_t vt = Q(tower); int team = *(int*)((char*)tower + A->teamOff);
+    int changed = 0, seen = 0, denied = 0;
+    for (int i = 0; i < acts->Num; ++i) {
+        char* a = ((char**)acts->Data)[i];
+        if (!a || Q(a) != vt || *(int*)(a + A->teamOff) != team) continue;
+        if (*(uint32_t*)(a + 8) & 0x20000000) continue;   // RF_PendingKill
+        float p[3]; if (!TowerLoc(a, p)) continue;
+        float dx = p[0] - c[0], dy = p[1] - c[1], dz = p[2] - c[2];
+        if (dx * dx + dy * dy + dz * dz > range * range) continue;
+        ++seen;
+        if (!TowerAllowed(pc, a)) { ++denied; continue; }
+        bool isOn = (*(unsigned char*)(a + TA->actBitOff) & 2) != 0;
+        if (isOn != on) { gTmuOrig(a, pc, kTowerToggle); ++changed; }
+    }
+    Log(L"torres: %s a %.0f m: %d torres, %d cambiadas, %d sin permiso", on ? L"encender" : L"apagar", range / 100.f, seen, changed, denied);
+}
+static bool HookTowerTmu(void* self, void* pc, int index) {
+    __try {
+        if (index == kTowerToggle && pc && *(unsigned char*)((char*)self + A->roleOff) == 3 && !TowerAllowed(pc, self)) return false;
+        if (index >= kTowerGroupBase && index < kTowerGroupBase + 6) {
+            if (*(unsigned char*)((char*)self + A->roleOff) != 3) return true;   // solo con autoridad (servidor o anfitrión)
+            if (pc && TowerAllowed(pc, self)) { int k = index - kTowerGroupBase; TowerGroup(self, pc, k < 3, kTowerRanges[k % 3]); }
+            return true;
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) { Log(L"torres: error en TryMultiUse"); return false; }
+    return gTmuOrig(self, pc, index);
+}
+static void AddTowerEntries(RawArray* entries);
+static uint64_t HookTowerGmue(void* self, void* pc, RawArray* entries) {
+    uint64_t r = gGmueOrig(self, pc, entries);
+    __try { AddTowerEntries(entries); } __except (EXCEPTION_EXECUTE_HANDLER) { Log(L"torres: error al añadir las opciones del menú"); }
+    return r;
+}
+static void AddTowerEntries(RawArray* entries) {
+    {
+        if (!entries || entries->Num <= 0) return;
+        int src = -1;
+        for (int i = 0; i < entries->Num; ++i) if (*(int*)(entries->Data + i * 0x40 + 0x18) == kTowerToggle) { src = i; break; }
+        if (src < 0) return;
+        void* gmalloc = (void*)Q(gBase + A->gMalloc); if (!gmalloc) return;
+        ReallocFn realloc_ = (ReallocFn)(*(void***)gmalloc)[0x20 / 8];
+        int need = entries->Num + 6;
+        if (need > entries->Max) {
+            char* block = (char*)realloc_(gmalloc, entries->Data, (size_t)need * 0x40, 0);
+            if (!block) return;
+            entries->Data = block; entries->Max = need;
+        }
+        for (int k = 0; k < 6; ++k) {
+            char* e = entries->Data + (size_t)entries->Num * 0x40;
+            memcpy(e, entries->Data + (size_t)src * 0x40, 0x40);
+            memset(e + 0x28, 0, 0x10);
+            int len = (int)wcslen(kTowerLabels[k]) + 1;
+            wchar_t* s = (wchar_t*)realloc_(gmalloc, nullptr, (size_t)len * 2, 0);
+            if (!s) return;
+            memcpy(s, kTowerLabels[k], (size_t)len * 2);
+            FStr* fs = (FStr*)(e + 8); fs->Data = s; fs->Num = len; fs->Max = len;
+            *(int*)(e + 0x18) = kTowerGroupBase + k;
+            entries->Num++;
+        }
+    }
+}
+static bool PatchVSlot(DWORD slotRva, DWORD fnRva, void* hook, void** orig) {
+    uint64_t* slot = (uint64_t*)(gBase + slotRva);
+    if (*slot != (uint64_t)(gBase + fnRva)) { Log(L"torres: la entrada %X no apunta a %X: no se toca", slotRva, fnRva); return false; }
+    *orig = (void*)(gBase + fnRva);
+    DWORD old; if (!VirtualProtect(slot, 8, PAGE_READWRITE, &old)) return false;
+    *slot = (uint64_t)hook;
+    VirtualProtect(slot, 8, old, &old);
+    return true;
+}
+static bool PatchTowerGroups() {
+    TA = (A == &kGame) ? &kTowerGame : &kTowerServer;
+    if (!TA->rootOff) return false;
+    bool t = PatchVSlot(TA->tmuSlot, TA->tmu, (void*)&HookTowerTmu, (void**)&gTmuOrig);
+    bool g = PatchVSlot(TA->gmueSlot, TA->gmue, (void*)&HookTowerGmue, (void**)&gGmueOrig);
+    return t && g;
+}
+
+// ---------------- Diagnóstico (solo con el fichero DNLModLoader.profile junto al ejecutable) ----------------
+// Cuenta las llamadas a AActor::ProcessEvent (eventos de Blueprint, RPC, OnRep, Tick de Blueprint...) por función y por clase del
+// actor, y cada 2 s escribe en el registro las que más se repiten. Sirve para saber qué se dispara cuando baja el FPS.
+// AActor::ProcessEvent: juego 0x1475580, servidor 0x138C330 (entrada 0x1C8 de la tabla virtual; prólogo de 20 bytes sin RIP).
+// Nombres: GNames (juego 0x3330830, servidor 0x2E99078) -> bloque de 128 trozos -> trozo[i/16384][i%16384] -> FNameEntry
+// (Index en +0, bit 0 = ancho; texto en +0x10). FName de un UObject en +0x18, Outer en +0x20, clase en +0x10.
+struct ProfAddrs { DWORD procEvent, gnames; };
+static const ProfAddrs kProfGame = { 0x1475580, 0x3330830 }, kProfServer = { 0x138C330, 0x2E99078 };
+typedef void (*ProcEventFn)(void* self, void* func, void* params);
+static ProcEventFn gProcEventOrig = nullptr;
+struct ProfSlot { void* volatile key; volatile LONG n; };
+static const int kProfSlots = 8192;
+static ProfSlot gProfFunc[kProfSlots], gProfClass[kProfSlots];
+static volatile LONG gProfTotal = 0;
+static void ProfCount(ProfSlot* t, void* key) {
+    uint32_t h = (uint32_t)(((uintptr_t)key >> 4) * 2654435761u) & (kProfSlots - 1);
+    for (int i = 0; i < 64; ++i, h = (h + 1) & (kProfSlots - 1)) {
+        void* k = t[h].key;
+        if (k == key) { InterlockedIncrement(&t[h].n); return; }
+        if (!k && InterlockedCompareExchangePointer((PVOID volatile*)&t[h].key, key, nullptr) == nullptr) { InterlockedIncrement(&t[h].n); return; }
+        if (t[h].key == key) { InterlockedIncrement(&t[h].n); return; }
+    }
+}
+// Community Fixes (1.7): las torres de rayo dañan a la criatura ~180 veces por segundo y cada golpe crea un número de daño flotante
+// (ShooterPlayerController.ClientAddFloatingDamageText) y un efecto de impacto (PrimalCharacter.PlayHitEffectPoint, ~330 sistemas de
+// partículas por segundo): el FPS bajaba a un tercio (medido con el diagnóstico, 5-dic-2026). Solo se limita lo visual: como mucho
+// 20 números por segundo en total y un efecto de impacto cada 0,1 s por personaje. El daño no cambia. (Limitar también el
+// SetLineTrace repetido de la torre se probó y no ganaba FPS: quitado.)
+static bool gProfiling = false;
+static ProfSlot gFuncKind[kProfSlots];   // n: 1 = otra, 2 = número de daño, 3 = efecto de impacto, 5 = fin de partícula del pool
+static bool ObjName(void* obj, wchar_t* out, int max);
+static void LogPoolFx(const wchar_t* period);
+static int FuncKind(void* func) {
+    uint32_t h = (uint32_t)(((uintptr_t)func >> 4) * 2654435761u) & (kProfSlots - 1);
+    for (int i = 0; i < 64; ++i, h = (h + 1) & (kProfSlots - 1)) {
+        void* k = gFuncKind[h].key;
+        if (k == func) return gFuncKind[h].n ? gFuncKind[h].n : 1;
+        if (!k) {
+            wchar_t nm[96]; int kind = 1;
+            if (ObjName(func, nm, 96)) {
+                if (wcscmp(nm, L"ClientAddFloatingDamageText") == 0) kind = 2;
+                else if (wcscmp(nm, L"PlayHitEffectPoint") == 0) kind = 3;
+                else if (wcscmp(nm, L"PooledParticleSystemFinished") == 0) kind = 5;   // solo para el diagnóstico
+            }
+            if (InterlockedCompareExchangePointer((PVOID volatile*)&gFuncKind[h].key, func, nullptr) == nullptr) { gFuncKind[h].n = kind; return kind; }
+            if (gFuncKind[h].key == func) return kind;
+        }
+    }
+    return 1;
+}
+static ULONGLONG gDmgTextWindow = 0; static volatile LONG gDmgTextCount = 0; static volatile LONG gThrottled = 0;
+struct HitSlot { void* who; ULONGLONG at; };
+static HitSlot gHitLast[1024];
+static bool ThrottleEvent(void* self, int kind, void*) {
+    ULONGLONG now = GetTickCount64();
+    if (kind == 2) {
+        if (now - gDmgTextWindow >= 1000) { gDmgTextWindow = now; gDmgTextCount = 0; }
+        return InterlockedIncrement(&gDmgTextCount) > 20;
+    }
+    HitSlot& s = gHitLast[((uintptr_t)self >> 4) & 1023];
+    if (s.who == self && now - s.at < 100) return true;
+    s.who = self; s.at = now; return false;
+}
+// Diagnóstico: plantilla (UParticleSystem) de cada componente de partículas del pool que termina. El offset de Template en
+// UParticleSystemComponent se busca la primera vez (el primer puntero a un objeto de clase «ParticleSystem»).
+static ProfSlot gProfTemplate[kProfSlots];
+static int gTemplateOff = -1;
+static void CountPooledTemplate(void* psc) {
+    __try {
+        if (!psc) return;
+        if (gTemplateOff < 0) {
+            for (int off = 0x80; off < 0x900 && gTemplateOff < 0; off += 8) {
+                void* p = (void*)Q((char*)psc + off); if (!p || !Readable(p, 0x28)) continue;
+                void* cls = (void*)Q((char*)p + 0x10); wchar_t nm[64];
+                if (cls && ObjName(cls, nm, 64) && wcscmp(nm, L"ParticleSystem") == 0) { gTemplateOff = off; Log(L"diagnóstico: Template en +0x%X", off); }
+            }
+            if (gTemplateOff < 0) return;
+        }
+        ProfCount(gProfTemplate, (void*)Q((char*)psc + gTemplateOff));
+    } __except (EXCEPTION_EXECUTE_HANDLER) {}
+}
+static void HookProcessEvent(void* self, void* func, void* params) {
+    if (gProfiling) {
+        InterlockedIncrement(&gProfTotal);
+        ProfCount(gProfFunc, func);
+        ProfCount(gProfClass, self ? (void*)Q((char*)self + 0x10) : nullptr);
+    }
+    if (gCFActive && func) {
+        int kind = 1;
+        __try { kind = FuncKind(func); } __except (EXCEPTION_EXECUTE_HANDLER) { kind = 1; }
+        if (kind == 5) { if (gProfiling && params) CountPooledTemplate(*(void**)params); }
+        else if (kind > 1 && ThrottleEvent(self, kind, params)) { InterlockedIncrement(&gThrottled); return; }
+    }
+    gProcEventOrig(self, func, params);
+}
+static bool ObjName(void* obj, wchar_t* out, int max) {
+    out[0] = 0;
+    if (!obj || !Readable((char*)obj + 0x18, 4)) return false;
+    int idx = *(int*)((char*)obj + 0x18);
+    char* names = (char*)Q(gBase + (A == &kGame ? kProfGame.gnames : kProfServer.gnames));
+    if (!names || idx < 0 || idx >= 128 * 16384) return false;
+    char* chunk = (char*)Q(names + (idx / 16384) * 8); if (!chunk) return false;
+    char* e = (char*)Q(chunk + (idx % 16384) * 8); if (!e || !Readable(e, 0x10 + 2)) return false;
+    bool wide = (*(int*)e & 1) != 0; int i = 0;
+    if (wide) { const wchar_t* s = (const wchar_t*)(e + 0x10); for (; i < max - 1 && Readable(s + i, 2) && s[i]; ++i) out[i] = s[i]; }
+    else { const char* s = e + 0x10; for (; i < max - 1 && Readable(s + i, 1) && s[i]; ++i) out[i] = (wchar_t)(unsigned char)s[i]; }
+    out[i] = 0; return true;
+}
+static void ProfTop(ProfSlot* t, bool isFunc, const wchar_t* title) {
+    struct Item { void* k; LONG n; } top[12] = {}; LONG total = 0;
+    for (int i = 0; i < kProfSlots; ++i) {
+        LONG n = InterlockedExchange(&t[i].n, 0); if (!n) continue; total += n;
+        for (int j = 0; j < 12; ++j) if (n > top[j].n) { memmove(top + j + 1, top + j, (11 - j) * sizeof(Item)); top[j] = { t[i].key, n }; break; }
+    }
+    wchar_t line[2048]; int len = swprintf_s(line, L"  %s:", title);
+    for (int j = 0; j < 12 && top[j].n; ++j) {
+        wchar_t a[96], b[96]; ObjName(top[j].k, a, 96); b[0] = 0;
+        if (isFunc && top[j].k) ObjName((void*)Q((char*)top[j].k + 0x20), b, 96);
+        len += swprintf_s(line + len, 2048 - len, isFunc ? L" %s.%s=%ld" : L" %s%s=%ld", b, a, top[j].n);
+        if (len > 1900) break;
+    }
+    Log(L"%s", line);
+}
+static DWORD WINAPI ProfReporter(LPVOID) {
+    for (;;) {
+        Sleep(2000);
+        __try {
+            if (!gProfiling) {   // sin diagnóstico: solo un aviso cuando se han limitado efectos (como mucho cada 60 s)
+                static int ticks = 0; if (++ticks < 30) continue; ticks = 0;
+                LONG th = InterlockedExchange(&gThrottled, 0);
+                if (th) Log(L"efectos por golpe: %ld omitidos en el último minuto", th);
+                LogPoolFx(L"en el último minuto");
+                continue;
+            }
+            LONG tot = InterlockedExchange(&gProfTotal, 0);
+            Log(L"diagnóstico: %ld eventos en 2 s (%ld efectos por golpe omitidos)", tot, InterlockedExchange(&gThrottled, 0));
+            ProfTop(gProfFunc, true, L"funciones"); ProfTop(gProfClass, false, L"clases"); ProfTop(gProfTemplate, false, L"partículas del pool");
+            LogPoolFx(L"en 2 s");
+        } __except (EXCEPTION_EXECUTE_HANDLER) { Log(L"diagnóstico: error al escribir"); }
+    }
+    return 0;
+}
+// Community Fixes (1.7): con las torres disparando a una criatura, el diagnóstico (5-dic-2026) mostró ~280 partículas del pool por
+// segundo de dos plantillas: el fogonazo de cada disparo (DAL_Special_ElementalTower_EnergyBall_attack_cast, 10 emisores) y la
+// chispa de impacto en la criatura (dnl_material_bullet02). Las dos salen de UGameplayStatics::SpawnEmitterAtLocation (juego
+// 0x155FD80, la que enlaza OnSystemFinished con WorldSettings.PooledParticleSystemFinished). Solo para esas dos plantillas: se omite
+// un efecto si ya se creó otro igual a menos de 2,5 m hace menos de 0,15 s, y como mucho 30 por segundo de cada una. Devolver nulo
+// ya ocurre en el juego (recorte por distancia) y los llamadores lo comprueban; el que no lo comprueba (0x74785B) nunca se limita.
+// Solo en el cliente: el servidor dedicado no dibuja partículas.
+typedef void* (*SpawnEmitterFn)(void* ctx, void* tmpl, const float* loc, void* rot, uint64_t a5, uint64_t a6, uint64_t a7, uint64_t a8, uint64_t a9);
+static SpawnEmitterFn gSpawnEmitterOrig = nullptr;
+static const DWORD kSpawnEmitterGame = 0x155FD80, kSpawnEmitterUnsafeRet = 0x747860;
+struct TmplKind { void* t; int kind; };
+static TmplKind gTmplKind[512];
+static volatile LONG gPoolDropped[3] = {}, gPoolPassed[3] = {};
+struct RecentFx { float x, y, z; ULONGLONG at; };
+static RecentFx gRecentFx[3][32]; static int gRecentNext[3] = {};
+static ULONGLONG gFxWindow[3] = {}; static LONG gFxWindowCount[3] = {};
+static int TemplateKind(void* t) {
+    if (!t) return 0;
+    TmplKind& s = gTmplKind[((uintptr_t)t >> 4) & 511];
+    if (s.t == t) return s.kind;
+    int kind = 0; wchar_t nm[96];
+    __try {
+        if (ObjName(t, nm, 96)) {
+            if (wcscmp(nm, L"DAL_Special_ElementalTower_EnergyBall_attack_cast") == 0) kind = 1;
+            else if (wcscmp(nm, L"dnl_material_bullet02") == 0) kind = 2;
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) { kind = 0; }
+    s.t = t; s.kind = kind; return kind;
+}
+static bool ThrottleFx(int kind, const float* loc) {
+    ULONGLONG now = GetTickCount64();
+    if (now - gFxWindow[kind] >= 1000) { gFxWindow[kind] = now; gFxWindowCount[kind] = 0; }
+    if (gFxWindowCount[kind] >= 30) return true;
+    if (loc && Readable((void*)loc, 12)) {
+        for (const RecentFx& r : gRecentFx[kind]) {
+            if (now - r.at >= 150) continue;
+            float dx = r.x - loc[0], dy = r.y - loc[1], dz = r.z - loc[2];
+            if (dx * dx + dy * dy + dz * dz < 250.f * 250.f) return true;
+        }
+        RecentFx& n = gRecentFx[kind][gRecentNext[kind]++ & 31]; n.x = loc[0]; n.y = loc[1]; n.z = loc[2]; n.at = now;
+    }
+    ++gFxWindowCount[kind]; return false;
+}
+static void* HookSpawnEmitter(void* ctx, void* tmpl, const float* loc, void* rot, uint64_t a5, uint64_t a6, uint64_t a7, uint64_t a8, uint64_t a9) {
+    if (gCFActive && (unsigned char*)_ReturnAddress() != (unsigned char*)gBase + kSpawnEmitterUnsafeRet) {
+        int kind = TemplateKind(tmpl);
+        if (kind) {
+            if (ThrottleFx(kind, loc)) { InterlockedIncrement(&gPoolDropped[kind]); return nullptr; }
+            InterlockedIncrement(&gPoolPassed[kind]);
+        }
+    }
+    return gSpawnEmitterOrig(ctx, tmpl, loc, rot, a5, a6, a7, a8, a9);
+}
+static void LogPoolFx(const wchar_t* period) {
+    LONG d1 = InterlockedExchange(&gPoolDropped[1], 0), d2 = InterlockedExchange(&gPoolDropped[2], 0);
+    LONG p1 = InterlockedExchange(&gPoolPassed[1], 0), p2 = InterlockedExchange(&gPoolPassed[2], 0);
+    if (d1 || d2 || gProfiling)
+        Log(L"partículas de torre %s: fogonazos %ld creados / %ld omitidos; chispas de impacto %ld creadas / %ld omitidas", period, p1, d1, p2, d2);
+}
+
+// Engancha AActor::ProcessEvent (para limitar los efectos por golpe) y, si existe DNLModLoader.profile, activa el diagnóstico.
+static bool PatchProcessEvent(bool& profiling) {
+    wchar_t flag[MAX_PATH]; GetModuleFileNameW(nullptr, flag, MAX_PATH);
+    if (wchar_t* s = wcsrchr(flag, L'\\')) wcscpy_s(s + 1, MAX_PATH - (s + 1 - flag), L"DNLModLoader.profile");
+    gProfiling = profiling = GetFileAttributesW(flag) != INVALID_FILE_ATTRIBUTES;
+    const ProfAddrs* P = (A == &kGame) ? &kProfGame : &kProfServer;
+    if (!PatchJump(P->procEvent, "48895c240848896c24104889742418574883ec20", (void*)&HookProcessEvent, 20, (void**)&gProcEventOrig)) { gProfiling = profiling = false; return false; }
+    if (A == &kGame) {
+        bool fx = PatchJump(kSpawnEmitterGame, "48895c24084889742410" "48897c2418554156" "4157488bec", (void*)&HookSpawnEmitter, 23, (void**)&gSpawnEmitterOrig);
+        Log(L"partículas de torre (fogonazo y chispa de impacto) limitadas %s", fx ? L"sí" : L"NO");
+    }
+    CloseHandle(CreateThread(nullptr, 0, ProfReporter, nullptr, 0, nullptr));
+    return true;
 }
 
 static DWORD WINAPI Worker(LPVOID) {
@@ -877,6 +1395,14 @@ static DWORD WINAPI Worker(LPVOID) {
         alliances ? L"enganchadas" : L"NO", gPreventAlliances ? L"True" : L"False",
         !A->combatMusic ? L"(no aplica)" : !music ? L"NO" : !gCFActive ? L"sin cambios" : gCombatMusic ? L"activada por el jugador" : L"desactivada",
         !A->guide[0] ? L"(no aplica)" : guide ? L"oculta" : L"sin cambios", !A->execCmd ? L"(no aplica)" : console ? L"sí" : L"NO");
+    if (gCFActive) {
+        bool tDmg = false, tPerm = false, tCmd = false; PatchTeams(tDmg, tPerm, tCmd);
+        Log(L"Teams: daño entre miembros %s; permisos de estructuras y criaturas %s; mapa de equipos %s",
+            tDmg ? L"enganchado" : L"NO", tPerm ? L"enganchados" : L"NO", tCmd ? L"sí" : L"NO");
+        Log(L"torres por grupos %s", PatchTowerGroups() ? L"enganchadas" : L"NO");
+        bool prof = false; bool pe = PatchProcessEvent(prof);
+        Log(L"efectos por golpe limitados %s%s", pe ? L"sí" : L"NO", prof ? L"; diagnóstico de eventos ACTIVADO (DNLModLoader.profile)" : L"");
+    } else Log(L"Teams: sin cambios (Community Fixes no está activo)");
     return 0;
 }
 
