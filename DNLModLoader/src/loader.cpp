@@ -15,13 +15,17 @@
 // Registro: DNL\Saved\DNLModLoader\loader.log. Para desactivarlo: fichero DNLModLoader.disable junto a DNL.exe.
 // Historia y direcciones: README.md; la versión 0.6.5 con todos los diagnósticos está en Staging\DNLModLoader_versions.
 #include <windows.h>
+#include <timeapi.h>
+#pragma comment(lib, "winmm.lib")
 #include <cstdio>
 #include <cstdint>
 #include <cwchar>
+#include <ctime>
+#include <cmath>
 #include <intrin.h>
 #include "version_exports.h"
 
-static const wchar_t* kVersion = L"1.7";
+static const wchar_t* kVersion = L"1.12.3";
 static FILE* gLog = nullptr;
 static CRITICAL_SECTION gLogLock;
 static char* gBase = nullptr;
@@ -109,6 +113,11 @@ static bool Readable(const void* p, size_t n) {
 static uint64_t Q(const void* p) { return Readable(p, 8) ? *(const uint64_t*)p : 0; }
 static uint64_t Globals() { return Q((void*)(Q(gBase + A->gEngine) + 0x1D0)); }     // UPrimalGlobals
 static void ExeDir(wchar_t* out) { GetModuleFileNameW(nullptr, out, MAX_PATH); if (wchar_t* s = wcsrchr(out, L'\\')) *s = 0; }
+// 1.12: ajustes nuevos de PURE PvP. Se leen donde los pone el PDF (Game.ini, [/script/dnl.shootergamemode]) y, si no están, de
+// GameUserSettings.ini [ServerSettings]. Devuelve 'def' si no están en ninguno.
+static void PvPSetting(const wchar_t* key, const wchar_t* def, wchar_t* out, int max);
+static int gPawnPSOff = -1, gLoginOff = -1; static double gLoginProtect = 5.0;
+static bool WriteCode(void* p, const void* bytes, size_t n);
 
 static bool CheckVersion() {
     struct Probe { DWORD rva; const char* hex; };
@@ -455,6 +464,26 @@ static void LinkRewardEngrams() {
     }
     if (linked || missing) Log(L"  árbol: %d recompensas enlazadas con su engrama%s", linked, missing ? L" (algunas sin engrama)" : L"");
 }
+// ---------------- 1.11.1: PURE PvP — astillero y aeronaves (EnableAirships) ----------------
+// 1.11 quitaba del rango 413 del árbol el astillero, la aeronave y el timón: el juego se cerraba al entrar en la partida (10-dic), justo
+// después. Se descarta tocar el árbol. Ahora, con EnableAirships=False ([ServerSettings] de GameUserSettings.ini; False por defecto), la
+// receta del astillero (DAL_PrimalItemStructure_ShipYard, que se fabrica en la herrería) pasa a pedir el inventario de un astillero: sin
+// astillero no se puede fabricar ninguno, y sin astillero tampoco aeronaves (su receta ya pide el astillero). Se cambia solo el puntero
+// del único elemento de la lista. Los engramas siguen en el árbol; lo ya construido en una partida existente no se toca.
+static char* LoadObj(const wchar_t* path);
+static void PvPMoveCannon(const wchar_t* when);
+static bool gPvPActive = false;   // PURE PvP (3853879694) en ActiveMods
+static int gAirships = -1;   // -1 = sin leer
+static bool AirshipsEnabled() {
+    if (gAirships < 0) {
+        wchar_t dir[MAX_PATH]; ExeDir(dir);
+        wchar_t ini[MAX_PATH]; swprintf_s(ini, L"%s\\..\\..\\Saved\\Config\\%s\\GameUserSettings.ini", dir, A->cfg);
+        wchar_t v[16]; GetPrivateProfileStringW(L"ServerSettings", L"EnableAirships", L"False", v, 16, ini);
+        gAirships = (_wcsicmp(v, L"True") == 0 || wcscmp(v, L"1") == 0) ? 1 : 0;
+        Log(L"PURE PvP: EnableAirships=%s", gAirships ? L"True (astillero y aeronaves como en el juego)" : L"False (no se pueden fabricar astilleros)");
+    }
+    return gAirships == 1;
+}
 typedef uint64_t (*TechInitFn)(void* gd, uint64_t a2, uint64_t a3, uint64_t a4);
 static TechInitFn gTechInitOrig = nullptr;
 static uint64_t HookTechInit(void* gd, uint64_t a2, uint64_t a3, uint64_t a4) {
@@ -462,6 +491,7 @@ static uint64_t HookTechInit(void* gd, uint64_t a2, uint64_t a3, uint64_t a4) {
     __try {
         willBuild = Readable(gd, 0x3C70) && *((char*)gd + 0x3C68) == 0;
         if (willBuild) InjectModBranches();    // solo hace algo cuando los GameDataPlus ya se cargaron (dentro de LoadGameMods)
+        if (willBuild) PvPMoveCannon(L"árbol");
     } __except (EXCEPTION_EXECUTE_HANDLER) { Log(L"  (error al añadir las ramas de los mods)"); }
     uint64_t r = gTechInitOrig(gd, a2, a3, a4);
     if (willBuild && gPlusMoved) {
@@ -475,14 +505,16 @@ static uint64_t HookTechInit(void* gd, uint64_t a2, uint64_t a3, uint64_t a4) {
 // Se cambia en el objeto por defecto de la clase original tras cargar los mods: así se apilan también las que ya tienen los jugadores.
 // Solo si el valor es el original esperado.
 static bool gCFActive = false;
-struct StackFix { const wchar_t* path; int was, want; };
+// 1.8: PURE PvP (Workshop 3853879694). Es un mod aparte de Community Fixes: comparte con él solo las mejoras de las torres
+// elementales (luces, encendido por zonas) y, si están los dos, manda PURE PvP en el apilado.
+struct StackFix { const wchar_t* path; int was, want, wantPvP; };   // wantPvP: valor con PURE PvP (el del encargo)
 static const StackFix kStackFixes[] = {
-    { L"/Game/Mods/DarkAndLight/PrimalEarth/CoreBlueprints/Items/Structure/arrangement/DAL_PrimalItemStructure_ElementTower_SmallAuto.Default__DAL_PrimalItemStructure_ElementTower_SmallAuto_C", 1, 100 },
-    { L"/Game/Mods/DarkAndLight/PrimalEarth/CoreBlueprints/Items/Structure/arrangement/DAL_PrimalItemStructure_ElementStove.Default__DAL_PrimalItemStructure_ElementStove_C", 3, 100 },
+    { L"/Game/Mods/DarkAndLight/PrimalEarth/CoreBlueprints/Items/Structure/arrangement/DAL_PrimalItemStructure_ElementTower_SmallAuto.Default__DAL_PrimalItemStructure_ElementTower_SmallAuto_C", 1, 100, 10 },
+    { L"/Game/Mods/DarkAndLight/PrimalEarth/CoreBlueprints/Items/Structure/arrangement/DAL_PrimalItemStructure_ElementStove.Default__DAL_PrimalItemStructure_ElementStove_C", 3, 100, 3 },
 };
 static bool gStacksDone = false;
 static void PatchItemStacks() {
-    if (gStacksDone || !gCFActive) return;
+    if (gStacksDone || !(gCFActive || gPvPActive)) return;
     gStacksDone = true;
     StaticLoadObjectFn load = (StaticLoadObjectFn)(gBase + A->staticLoadObject); void* objCls = UObjectClass();
     for (const StackFix& f : kStackFixes) {
@@ -490,7 +522,9 @@ static void PatchItemStacks() {
         char* cdo = (char*)load(objCls, nullptr, f.path, nullptr, 0, nullptr, true);
         int* q = cdo ? (int*)(cdo + 0x73C) : nullptr;
         if (!q || !Readable(q, 4)) { Log(L"apilado: %s no se pudo cargar", nm); continue; }
-        if (*q == f.was) { *q = f.want; Log(L"apilado: %s %d -> %d", nm, f.was, f.want); }
+        int want = gPvPActive ? f.wantPvP : f.want;
+        if (want == f.was) Log(L"apilado: %s se queda en %d%s", nm, f.was, gPvPActive ? L" (PURE PvP)" : L"");
+        else if (*q == f.was) { *q = want; Log(L"apilado: %s %d -> %d%s", nm, f.was, want, gPvPActive ? L" (PURE PvP)" : L""); }
         else Log(L"apilado: %s tiene %d (se esperaba %d): no se toca", nm, *q, f.was);
     }
 }
@@ -504,7 +538,7 @@ static void PatchItemStacks() {
 static const float kTowerLightFraction = 0.0f;
 static bool gTowerLightsDone = false;
 static void PatchTowerLights() {
-    if (gTowerLightsDone || !gCFActive || A != &kGame) return;
+    if (gTowerLightsDone || !(gCFActive || gPvPActive) || A != &kGame) return;
     gTowerLightsDone = true;
     static const wchar_t* kEl[] = { L"Wind", L"Fire", L"Earth", L"Water", L"Dark", L"Light" };
     StaticLoadObjectFn load = (StaticLoadObjectFn)(gBase + A->staticLoadObject); void* objCls = UObjectClass();
@@ -522,6 +556,388 @@ static void PatchTowerLights() {
         else Log(L"luces de torre: %s tiene %.3f (se esperaba 1): no se toca", el, *f);
     }
     Log(L"luces de torre: %d de 6 efectos sin luces dinámicas", done);
+}
+
+// ---------------- 1.8: PURE PvP — Magic Ammo Hub y Spell Generator ----------------
+// El encargo pide que se puedan recoger como la Spell Tower (con bolsa de botín con lo que tengan dentro) y que salgan cerrados
+// (solo la casa; siguen admitiendo código PIN). Se cambian los objetos por defecto de sus clases, en el juego y en el servidor:
+//   APrimalStructure::PickupGivesItem (clase del objeto que da al recogerla; la torre la trae puesta y por eso se recoge),
+//   APrimalStructureItemContainer::bDropInventoryOnDestruction (bolsa con el inventario al quitarla) y bIsLocked (cerrada).
+// Los desplazamientos se leen de la reflexión del propio ejecutable (objetos UProperty «/Script/DNL.Clase:Propiedad»): el de
+// PickupGivesItem se comprueba con la torre (debe contener ya la clase de su objeto) y los bits con bSupportsPinLocking, que el
+// Generador y el Hub traen a 1. Si algo no cuadra no se toca nada.
+static bool gPvPStationsDone = false;
+static int gPropOffPos = -1;
+static int gPickOff = -1, gConsumeOff = -1, gDropB = -1; static unsigned char gDropM = 0;   // fase 3
+static void* gContainerClass = nullptr; static void* gStructClass = nullptr;   // posición de Offset_Internal dentro de un UProperty
+static char* LoadObj(const wchar_t* path) {
+    StaticLoadObjectFn load = (StaticLoadObjectFn)(gBase + A->staticLoadObject);
+    return (char*)load(UObjectClass(), nullptr, path, nullptr, 0, nullptr, true);
+}
+static char* FindProp(const wchar_t* cls, const wchar_t* prop) {
+    wchar_t path[200];
+    swprintf_s(path, L"/Script/DNL.%s:%s", cls, prop); char* p = LoadObj(path);
+    if (!p) { swprintf_s(path, L"/Script/DNL.%s.%s", cls, prop); p = LoadObj(path); }
+    return p && Readable(p, 0x100) ? p : nullptr;
+}
+// Byte y máscara de un bool de bits: UBoolProperty guarda FieldSize, ByteOffset, ByteMask y FieldMask tras los campos de UProperty.
+static int gBoolInfoPos = -1;   // posición de FieldSize en UBoolProperty: la misma en todos los bools (si no, no se toca)
+static bool BoolBit(const wchar_t* cls, const wchar_t* prop, int& byteOff, unsigned char& mask) {
+    char* p = FindProp(cls, prop); if (!p || gPropOffPos < 0) return false;
+    int base = *(int*)(p + gPropOffPos);
+    for (int i = gPropOffPos + 4; i + 4 <= 0x100; ++i) {
+        unsigned char fs = p[i], bo = p[i + 1], bm = p[i + 2], fm = p[i + 3];
+        if (fs == 1 && bo < 8 && bm && bm == fm && (bm & (bm - 1)) == 0) {
+            if (gBoolInfoPos < 0) gBoolInfoPos = i; else if (gBoolInfoPos != i) return false;
+            byteOff = base + bo; mask = bm; return true;
+        }
+    }
+    return false;
+}
+// 1.11: el Heavy Cannon (DAL_PrimalItemStructure_ShipYard_Cannon) solo se fabrica en el astillero (CraftingRequiresInventoryComponent =
+// [PrimalInventoryBP_Shipyard]). Con PURE PvP pasa a la herrería y a la herrería del castillo, las mismas estaciones que el pico de metal
+// (PrimalInventoryBP_AnvilBench y DAL_PrimalInventoryBP_Human_tj). Lista nueva con GMalloc; la antigua no se libera.
+// 1.11.2: en la 1.11.1 las recetas cambiaban (el astillero dejó de fabricarse), pero la lista del WorkBench seguía como antes (Ship Yard
+// sí, Heavy Cannon no): esa lista se arma antes de LoadGameMods. Ahora se cambian también en el gancho del árbol (antes de que el juego
+// lo arme) y se repite al acabar LoadGameMods; cada parte se hace una sola vez. La receta está en +0x760 (UPrimalItem, igual en 2018 y
+// 2019); solo se cambia si contiene exactamente lo esperado.
+static bool gCannonDone = false, gYardDone = false;
+// 1.11.3: la 1.11 y la 1.11.2 cerraban el juego al entrar en la partida; lo común a las dos era llamar a StaticLoadObject dentro del
+// gancho del árbol (en mitad de la carga). En el árbol solo se BUSCA (StaticFindObject: juego 0xE9CB70, servidor 0xEE6EA0; con el aviso
+// «Illegal call to StaticFindObject() while serializing object data!»), sin cargar nada; si algo no está cargado aún, se deja para
+// después de LoadGameMods, donde StaticLoadObject sí es seguro.
+typedef void* (*StaticFindObjectFn)(void* cls, void* outer, const wchar_t* name, bool exact);
+static char* FindObj(const wchar_t* path) {
+    DWORD rva = (A == &kGame) ? 0xE9CB70 : 0xEE6EA0;
+    static int ok = -1;
+    if (ok < 0) { unsigned char w[16]; int n = HexToBytes("488bc455574883ec58", w); ok = memcmp(gBase + rva, w, n) == 0 ? 1 : 0;
+                  if (!ok) Log(L"StaticFindObject no es el esperado: no se usa"); }
+    if (!ok) return nullptr;
+    return (char*)((StaticFindObjectFn)(gBase + rva))(nullptr, nullptr, path, false);
+}
+static void PvPMoveCannon(const wchar_t* when) {
+    const bool early = wcscmp(when, L"árbol") == 0;
+    auto Get = [&](const wchar_t* path) { return early ? FindObj(path) : LoadObj(path); };
+    if (!gPvPActive || (gCannonDone && (gYardDone || AirshipsEnabled()))) return;
+    const int off = 0x760;
+    char* yard = Get(L"/Game/Mods/DarkAndLight/PrimalEarth/CoreBlueprints/Inventories/PrimalInventoryBP_Shipyard.PrimalInventoryBP_Shipyard_C");
+    char* anvil = Get(L"/Game/PrimalEarth/CoreBlueprints/Inventories/PrimalInventoryBP_AnvilBench.PrimalInventoryBP_AnvilBench_C");
+    char* castle = Get(L"/Game/Mods/DarkAndLight/PrimalEarth/CoreBlueprints/Inventories/Castle/DAL_PrimalInventoryBP_Human_tj.DAL_PrimalInventoryBP_Human_tj_C");
+    if (!yard || !anvil || !castle) { Log(L"PURE PvP (%s): recetas: estaciones aún sin cargar, se deja para después", when); return; }
+    if (!gCannonDone) {
+        char* cdo = Get(L"/Game/Mods/DarkAndLight/object/structure/Tower_Goblin/cannon/DAL_PrimalItemStructure_ShipYard_Cannon.Default__DAL_PrimalItemStructure_ShipYard_Cannon_C");
+        RawArray* arr = cdo ? (RawArray*)(cdo + off) : nullptr;
+        if (!arr && early) Log(L"PURE PvP (%s): Heavy Cannon aún sin cargar, se deja para después", when);
+        else if (!arr || !Readable(arr, 16) || arr->Num != 1 || !Readable(arr->Data, 8) || *(char**)arr->Data != yard) {
+            Log(L"PURE PvP (%s): Heavy Cannon: la receta no es la esperada (solo astillero): no se toca%s", when, early ? L" ahora" : L""); if (!early) gCannonDone = true;
+        } else {
+            void* gmalloc = (void*)Q(gBase + A->gMalloc);
+            ReallocFn realloc_ = gmalloc ? (ReallocFn)(*(void***)gmalloc)[0x20 / 8] : nullptr;
+            char** block = realloc_ ? (char**)realloc_(gmalloc, nullptr, 2 * sizeof(char*), 0) : nullptr;
+            if (block) {
+                block[0] = anvil; block[1] = castle;
+                arr->Data = (char*)block; arr->Num = 2; arr->Max = 2; gCannonDone = true;
+                Log(L"PURE PvP (%s): Heavy Cannon se fabrica en el WorkBench y en la Castle Smithy", when);
+            }
+        }
+    }
+    if (!gYardDone && !AirshipsEnabled()) {
+        char* sy = Get(L"/Game/Mods/DarkAndLight/PrimalEarth/CoreBlueprints/Structure/ShipYard/DAL_PrimalItemStructure_ShipYard.Default__DAL_PrimalItemStructure_ShipYard_C");
+        RawArray* sa = sy ? (RawArray*)(sy + off) : nullptr;
+        if (!sa && early) Log(L"PURE PvP (%s): astillero aún sin cargar, se deja para después", when);
+        else if ((gYardDone = !early), !sa || !Readable(sa, 16) || sa->Num != 1 || !Readable(sa->Data, 8) || *(char**)sa->Data != anvil)
+            Log(L"PURE PvP (%s): astillero: la receta no es la esperada (WorkBench): no se toca", when);
+        else { *(char**)sa->Data = yard; gYardDone = true; Log(L"PURE PvP (%s): el astillero solo se fabrica dentro de otro astillero", when); }
+    }
+}
+static void PvPSetting(const wchar_t* key, const wchar_t* def, wchar_t* out, int max) {
+    wchar_t dir[MAX_PATH]; ExeDir(dir);
+    wchar_t ini[MAX_PATH]; swprintf_s(ini, L"%s\\..\\..\\Saved\\Config\\%s\\Game.ini", dir, A->cfg);
+    GetPrivateProfileStringW(L"/script/dnl.shootergamemode", key, L"\x1", out, max, ini);
+    if (out[0] != 1) return;
+    swprintf_s(ini, L"%s\\..\\..\\Saved\\Config\\%s\\GameUserSettings.ini", dir, A->cfg);
+    GetPrivateProfileStringW(L"ServerSettings", key, def, out, max, ini);
+}
+static bool PvPBool(const wchar_t* key, bool def) {
+    wchar_t v[16]; PvPSetting(key, def ? L"True" : L"False", v, 16);
+    return _wcsicmp(v, L"True") == 0 || wcscmp(v, L"1") == 0;
+}
+// 1.12.1: bAllowPlatformSaddleMultiFloors. En la 1.12 se forzaba bPreventPlatformSaddleMultiFloors (juego 0x373E27/0x373F01) y la
+// aeronave seguía dejando dos pisos (prueba del autor, 11-dic): ese bloqueo nativo no actúa ahí; se deja como estaba. El autor decide
+// limitar por altura: al colocar una pieza sobre una plataforma, el juego compara la altura de la pieza respecto a la montura con
+// APrimalDinoCharacter::MaxSaddleStructuresHeight (juego +0x1AC0, servidor +0x1B80; aeronave 2000) en juego 0x36E532 / servidor 0x3D24D2:
+// «movd xmm0, [rax+X]; mov eax,-0x13; cvtdq2ps xmm0,xmm0; comiss xmm1,xmm0» (rax = montura, xmm1 = altura). Ese movd pasa a un puente
+// que llama a PlatformHeight(montura, altura, límite original) y usa lo que devuelve. Con bAllowPlatformSaddleMultiFloors=False el límite
+// es PlatformSaddleFloorHeight (ajuste propio; 0 = sin cambio). 1.12.1 anota las alturas en el registro para medir un piso.
+static unsigned char* AllocNear(unsigned char* target, size_t size);
+static bool ObjName(void* obj, wchar_t* out, int max);
+static int gFloorLimit = 0; static bool gAllowFloors = false; static volatile LONG gFloorLogs = 0;
+static int PlatformHeight(char* dino, float z, int orig) {
+    int lim = orig;
+    if (gPvPActive && !gAllowFloors && gFloorLimit > 0 && gFloorLimit < orig) lim = gFloorLimit;
+    // 1.12.2: la comprobación corre en cada fotograma mientras se mueve la pieza fantasma; solo se anota cuando la altura cambia 25 o más.
+    static float last = -1e9f;
+    if (fabsf(z - last) >= 25.f && InterlockedIncrement(&gFloorLogs) <= 400) {
+        last = z;
+        wchar_t nm[96] = L"?"; __try { void* c = dino ? *(void**)(dino + 0x10) : nullptr; if (c) ObjName(c, nm, 96); } __except (EXCEPTION_EXECUTE_HANDLER) {}
+        Log(L"plataforma: pieza a %.0f de altura en %s (límite %d -> %d)%s", z, nm, orig, lim, z >= (float)lim ? L" NO SE PUEDE" : L"");
+    }
+    return lim;
+}
+static void PatchPlatformFloors() {
+    gAllowFloors = PvPBool(L"bAllowPlatformSaddleMultiFloors", false);
+    // 1.12.3: medido en la aeronave (11-dic, 1.12.2): pieza fantasma sobre la cubierta 589, techo del primer piso 664, pared del segundo
+    // piso 847, techo del segundo 1047 (alturas respecto a la montura). 760 deja el primer piso con su techo y no el segundo.
+    wchar_t v[32]; PvPSetting(L"PlatformSaddleFloorHeight", L"760", v, 32); gFloorLimit = _wtoi(v);
+    const bool game = (A == &kGame);
+    unsigned char* site = (unsigned char*)gBase + (game ? 0x36E532 : 0x3D24D2);
+    const int off = game ? 0x1AC0 : 0x1B80;
+    unsigned char want[16] = { 0x66, 0x0F, 0x6E, 0x80, 0, 0, 0, 0, 0xB8, 0xED, 0xFF, 0xFF, 0xFF, 0x0F, 0x5B, 0xC0 };
+    memcpy(want + 4, &off, 4);
+    if (memcmp(site, want, 16) != 0) { Log(L"pisos en plataformas: el código no es el esperado: no se toca"); return; }
+    unsigned char* t = AllocNear(site, 160); if (!t || llabs((long long)(t - (site + 5))) > 0x7FFF0000LL) return;
+    unsigned char c[] = {
+        0x50, 0x51, 0x52, 0x41, 0x50, 0x41, 0x51, 0x41, 0x52, 0x41, 0x53,             // push rax rcx rdx r8 r9 r10 r11
+        0x4C, 0x8B, 0xDC, 0x48, 0x83, 0xE4, 0xF0, 0x48, 0x81, 0xEC, 0x90, 0, 0, 0,   // mov r11,rsp; and rsp,-16; sub rsp,0x90
+        0x4C, 0x89, 0x9C, 0x24, 0x80, 0, 0, 0,                                       // mov [rsp+0x80], r11
+        0xF3, 0x0F, 0x7F, 0x4C, 0x24, 0x20, 0xF3, 0x0F, 0x7F, 0x54, 0x24, 0x30,      // movdqu [rsp+20],xmm1; [rsp+30],xmm2
+        0xF3, 0x0F, 0x7F, 0x5C, 0x24, 0x40, 0xF3, 0x0F, 0x7F, 0x64, 0x24, 0x50,      // [rsp+40],xmm3; [rsp+50],xmm4
+        0xF3, 0x0F, 0x7F, 0x6C, 0x24, 0x60,                                          // [rsp+60],xmm5
+        0x48, 0x8B, 0xC8, 0x44, 0x8B, 0x80, 0, 0, 0, 0,                              // mov rcx,rax; mov r8d,[rax+off]
+        0x48, 0xB8, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xD0,                              // mov rax, PlatformHeight; call rax
+        0x66, 0x0F, 0x6E, 0xC0,                                                      // movd xmm0, eax
+        0xF3, 0x0F, 0x6F, 0x4C, 0x24, 0x20, 0xF3, 0x0F, 0x6F, 0x54, 0x24, 0x30,      // restaurar xmm1..xmm5
+        0xF3, 0x0F, 0x6F, 0x5C, 0x24, 0x40, 0xF3, 0x0F, 0x6F, 0x64, 0x24, 0x50,
+        0xF3, 0x0F, 0x6F, 0x6C, 0x24, 0x60,
+        0x48, 0x8B, 0xA4, 0x24, 0x80, 0, 0, 0,                                       // mov rsp,[rsp+0x80]
+        0x41, 0x5B, 0x41, 0x5A, 0x41, 0x59, 0x41, 0x58, 0x5A, 0x59, 0x58,             // pop r11 r10 r9 r8 rdx rcx rax
+        0xE9, 0, 0, 0, 0 };                                                          // jmp site+8
+    size_t pR8 = 0; for (size_t k = 0; k + 3 < sizeof c; ++k) if (c[k] == 0x44 && c[k+1] == 0x8B && c[k+2] == 0x80) { pR8 = k + 3; break; }
+    memcpy(c + pR8, &off, 4);
+    size_t pFn = 0; for (size_t k = 0; k + 1 < sizeof c; ++k) if (c[k] == 0x48 && c[k+1] == 0xB8) { pFn = k + 2; break; }
+    void* fn = (void*)&PlatformHeight; memcpy(c + pFn, &fn, 8);
+    int32_t back = (int32_t)((site + 8) - (t + sizeof c)); memcpy(c + sizeof c - 4, &back, 4);
+    memcpy(t, c, sizeof c);
+    unsigned char j5[8] = { 0xE9, 0, 0, 0, 0, 0x0F, 0x1F, 0x00 };
+    int32_t rel = (int32_t)(t - (site + 5)); memcpy(j5 + 1, &rel, 4);
+    if (!WriteCode(site, j5, 8)) return;
+    Log(L"pisos en plataformas: bAllowPlatformSaddleMultiFloors=%s; PlatformSaddleFloorHeight=%d (%s)", gAllowFloors ? L"True" : L"False", gFloorLimit,
+        gAllowFloors || gFloorLimit <= 0 ? L"sin cambio; se anotan las alturas" : L"límite de altura activo");
+}
+static void PvPReadOffsets() {
+    if (gPropOffPos < 0) return;
+    if (char* p = LoadObj(L"/Script/Engine.Pawn:PlayerState")) if (Readable(p, 0x100)) gPawnPSOff = *(int*)(p + gPropOffPos);
+    if (char* p = FindProp(L"ShooterPlayerState", L"CurrentLoginTime")) gLoginOff = *(int*)(p + gPropOffPos);
+    wchar_t v[32]; PvPSetting(L"PreventOfflinePvPConnectionInvincibleInterval", L"5", v, 32);
+    gLoginProtect = _wtof(v); if (gLoginProtect < 0) gLoginProtect = 0;
+    Log(L"conexión: protección %.0f s tras conectarse (PreventOfflinePvPConnectionInvincibleInterval); Pawn.PlayerState +0x%X, CurrentLoginTime +0x%X",
+        gLoginProtect, gPawnPSOff, gLoginOff);
+}
+static void PatchPvPStations() {
+    if (gPvPStationsDone || !gPvPActive) return;
+    gPvPStationsDone = true;
+    const wchar_t* towerCdo = L"/Game/Mods/DarkAndLight/PrimalEarth/CoreBlueprints/Structure/Arrangement/magicTower/ElementTower/DAL_ElementTower_SmallAuto.Default__DAL_ElementTower_SmallAuto_C";
+    const wchar_t* towerItem = L"/Game/Mods/DarkAndLight/PrimalEarth/CoreBlueprints/Items/Structure/arrangement/DAL_PrimalItemStructure_ElementTower_SmallAuto.DAL_PrimalItemStructure_ElementTower_SmallAuto_C";
+    struct Station { const wchar_t* name; const wchar_t* cdo; const wchar_t* item; };
+    static const Station kSt[] = {
+        { L"Spell Generator", L"/Game/Mods/DarkAndLight/PrimalEarth/CoreBlueprints/Structure/Arrangement/magicTower/ElementStove/DAL_ElementStove.Default__DAL_ElementStove_C",
+          L"/Game/Mods/DarkAndLight/PrimalEarth/CoreBlueprints/Items/Structure/arrangement/DAL_PrimalItemStructure_ElementStove.DAL_PrimalItemStructure_ElementStove_C" },
+        { L"Magic Ammo Hub", L"/Game/TheShard/CoreBlueprints/Structure/Works/MagicCenter/DAL_MagicCenter.Default__DAL_MagicCenter_C",
+          L"/Game/TheShard/CoreBlueprints/Structure/Works/MagicCenter/DAL_PrimalItemStructure_MagicCenter.DAL_PrimalItemStructure_MagicCenter_C" },
+    };
+    // 1) Desplazamiento de PickupGivesItem: posición de Offset_Internal en el UProperty, comprobada con la torre.
+    char* pgi = FindProp(L"PrimalStructure", L"PickupGivesItem");
+    char* tCdo = LoadObj(towerCdo); char* tItem = LoadObj(towerItem);
+    if (!pgi || !tCdo || !tItem) { Log(L"PURE PvP: Hub/Generador: no se encontró PickupGivesItem o la torre: no se toca"); return; }
+    int pickOff = -1;
+    for (int i = 0x30; i <= 0x90; i += 4) {
+        int v = *(int*)(pgi + i);
+        if (v >= 0x400 && v < 0x2000 && Readable(tCdo + v, 8) && Q(tCdo + v) == (uint64_t)tItem) { gPropOffPos = i; pickOff = v; break; }
+    }
+    if (pickOff < 0) { Log(L"PURE PvP: Hub/Generador: PickupGivesItem no se pudo comprobar con la torre: no se toca"); return; }
+    // 2) Bits, comprobados con bSupportsPinLocking (=1 en los dos).
+    int pinB, dropB, lockB; unsigned char pinM, dropM, lockM;
+    if (!BoolBit(L"PrimalStructureItemContainer", L"bSupportsPinLocking", pinB, pinM) ||
+        !BoolBit(L"PrimalStructureItemContainer", L"bDropInventoryOnDestruction", dropB, dropM) ||
+        !BoolBit(L"PrimalStructureItemContainer", L"bIsLocked", lockB, lockM)) { Log(L"PURE PvP: Hub/Generador: bits no encontrados: no se toca"); return; }
+    gDropB = dropB; gDropM = dropM;
+    if (char* cpi = FindProp(L"PrimalStructure", L"ConsumesPrimalItem")) gConsumeOff = *(int*)(cpi + gPropOffPos);
+    gContainerClass = LoadObj(L"/Script/DNL.PrimalStructureItemContainer");
+    gStructClass = LoadObj(L"/Script/DNL.PrimalStructure");
+    gPickOff = pickOff;   // al final: los ganchos de la fase 3 esperan a tenerlo todo
+    Log(L"PURE PvP: ConsumesPrimalItem +0x%X; clase de contenedores %s", gConsumeOff, gContainerClass ? L"encontrada" : L"NO encontrada");
+    Log(L"PURE PvP: PickupGivesItem +0x%X; bSupportsPinLocking +0x%X/%02X; bDropInventoryOnDestruction +0x%X/%02X; bIsLocked +0x%X/%02X",
+        pickOff, pinB, pinM, dropB, dropM, lockB, lockM);
+    for (const Station& st : kSt) {
+        char* cdo = LoadObj(st.cdo); char* item = LoadObj(st.item);
+        if (!cdo || !item || !Readable(cdo + pickOff, 8) || !Readable(cdo + lockB, 1) || !Readable(cdo + dropB, 1)) { Log(L"PURE PvP: %s no se pudo cargar", st.name); continue; }
+        if (!(cdo[pinB] & pinM)) { Log(L"PURE PvP: %s sin bSupportsPinLocking: los bits no cuadran, no se toca", st.name); continue; }
+        uint64_t old = Q(cdo + pickOff);
+        if (old && old != (uint64_t)item) { Log(L"PURE PvP: %s ya da otro objeto al recogerlo: no se toca", st.name); continue; }
+        *(uint64_t*)(cdo + pickOff) = (uint64_t)item;
+        cdo[dropB] |= dropM; cdo[lockB] |= lockM;
+        Log(L"PURE PvP: %s se puede recoger (bolsa con su inventario) y sale cerrado", st.name);
+    }
+    PvPMoveCannon(L"tras cargar los mods");
+    PvPReadOffsets();
+}
+
+// ---------------- 1.9: PURE PvP fase 3 — recoger estructuras y estaciones, con espera tras recibir daño ----------------
+// En el juego, APrimalStructure::GetMultiUseEntries (juego 0x37F0B0, servidor 0x3E39A0) solo pone «Pickup» (opción 203) si la pieza
+// tiene PickupGivesItem (una clase de PrimalItem) y si la virtual +0x9A8 lo permite (juego 0x3878C0, servidor 0x3EBE70: equipo,
+// dueño personal y permisos de rango). TryMultiUse (juego 0x3810E0, servidor 0x3E56F0) con la opción 203 da al jugador un objeto de
+// PickupGivesItem y quita la pieza (con bolsa si el contenedor tiene bDropInventoryOnDestruction; así funcionan ya Hub y Generator).
+// Lo que se añade (solo con PURE PvP): cualquier pieza de jugador (equipo >= 50000) que se construye con un objeto
+// (ConsumesPrimalItem) y no tiene PickupGivesItem recibe ese objeto como PickupGivesItem (en la propia pieza, al abrir su menú o al
+// usar la opción); los contenedores sueltan su inventario en una bolsa al recogerlos; y no se puede recoger una pieza que haya recibido
+// daño en los últimos StructurePickupDamageCooldown segundos ([ServerSettings] de GameUserSettings.ini; 180 por defecto, 0 = sin
+// espera). El daño se anota en AShooterGameMode::AdjustDamage. La espera se comprueba en el servidor (TryMultiUse) y, si el daño ocurrió
+// en el mismo proceso (partida local), también se oculta la opción del menú.
+// 1.9.1: el daño a estructuras NO pasa por AShooterGameMode::AdjustDamage (prueba del 10-dic: ningún daño anotado). Se anota en
+// APrimalStructure::TakeDamage (entrada +0x618 de la tabla virtual, la de AActor::TakeDamage según su exec; juego 0x37A730, servidor
+// 0x3DE770; la usan 57 tablas; la torre tiene una propia que acaba en ella), con el daño que devuelve (> 0 = daño real).
+struct PickAddrs { DWORD gmue; const char* gmueHex; int gmueStolen; DWORD tmu, perm, takeDamage; };
+static const PickAddrs kPickGame   = { 0x37F0B0, "488954241055415441564157488d6c24c1", 17, 0x3810E0, 0x3878C0, 0x37A730 };
+static const PickAddrs kPickServer = { 0x3E39A0, "4889542410555641544157488d6c24c1", 16, 0x3E56F0, 0x3EBE70, 0x3DE770 };
+static const int kPickupIndex = 203;
+static ULONGLONG gPickupCooldownMs = 180000;
+struct DmgSlot { void* actor; ULONGLONG t; };
+static const int kDmgSlots = 16384;
+static DmgSlot gDmg[kDmgSlots];
+static volatile LONG gDmgLogged = 0;
+static inline unsigned DmgHash(void* a) { return (unsigned)(((uint64_t)a >> 4) * 2654435761u) & (kDmgSlots - 1); }
+static void RecordDamage(void* actor) {
+    unsigned h = DmgHash(actor); ULONGLONG now = GetTickCount64(); int oldest = h; ULONGLONG ot = ~0ull;
+    for (int i = 0; i < 8; ++i) {
+        DmgSlot& d = gDmg[(h + i) & (kDmgSlots - 1)];
+        if (d.actor == actor || !d.actor) { d.actor = actor; d.t = now; return; }
+        if (d.t < ot) { ot = d.t; oldest = (h + i) & (kDmgSlots - 1); }
+    }
+    gDmg[oldest].actor = actor; gDmg[oldest].t = now;
+}
+static ULONGLONG LastDamage(void* actor) {
+    unsigned h = DmgHash(actor);
+    for (int i = 0; i < 8; ++i) { DmgSlot& d = gDmg[(h + i) & (kDmgSlots - 1)]; if (d.actor == actor) return d.t; }
+    return 0;
+}
+static bool OnPickupCooldown(void* s, ULONGLONG* left = nullptr) {
+    if (!gPickupCooldownMs) return false;
+    ULONGLONG t = LastDamage(s); if (!t) return false;
+    ULONGLONG el = GetTickCount64() - t;
+    if (el >= gPickupCooldownMs) return false;
+    if (left) *left = (gPickupCooldownMs - el) / 1000;
+    return true;
+}
+static bool IsA(void* obj, void* cls) {
+    uint64_t c = Q((char*)obj + 0x10);
+    for (int i = 0; c && i < 64; ++i, c = Q((void*)(c + 0x30))) if ((void*)c == cls) return true;
+    return false;
+}
+static void EnsurePickup(char* s) {
+    if (!gPvPActive || gPickOff < 0 || gConsumeOff < 0 || !s) return;
+    if (*(int*)(s + A->teamOff) < 50000) return;
+    if (Q(s + gPickOff)) return;
+    uint64_t item = Q(s + gConsumeOff);
+    if (item) *(uint64_t*)(s + gPickOff) = item;
+}
+typedef uint64_t (*SGmueFn)(void* self, void* pc, void* entries);
+typedef bool (*SPermFn)(void* self, void* pc);
+typedef bool (*STmuFn)(void* self, void* pc, int index);
+static SGmueFn gSGmueOrig = nullptr; static SPermFn gSPermOrig = nullptr; static STmuFn gSTmuOrig = nullptr;
+typedef float (*STakeDamageFn)(void* self, float dmg, void* ev, void* inst, void* causer);
+static STakeDamageFn gSTakeDamageOrig = nullptr;
+static volatile LONG gStructDmgLogs = 0;
+static float HookStructTakeDamage(void* self, float dmg, void* ev, void* inst, void* causer) {
+    float r = gSTakeDamageOrig(self, dmg, ev, inst, causer);
+    if (gPvPActive && self && r > 0.f) {
+        RecordDamage(self);
+        if (InterlockedIncrement(&gStructDmgLogs) <= 20) Log(L"recogida: daño a estructura anotado (%.1f)", r);
+    }
+    return r;
+}
+static volatile LONG gPickLogs = 0;
+static uint64_t HookStructGmue(void* self, void* pc, void* entries) {
+    __try { EnsurePickup((char*)self); } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    return gSGmueOrig(self, pc, entries);
+}
+static bool HookStructPerm(void* self, void* pc) {
+    __try { if (gPvPActive && OnPickupCooldown(self)) return false; } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    return gSPermOrig(self, pc);
+}
+static bool HookStructTmu(void* self, void* pc, int index) {
+    if (index == kPickupIndex && gPvPActive) {
+        __try {
+            ULONGLONG left = 0;
+            if (OnPickupCooldown(self, &left)) {
+                if (InterlockedIncrement(&gPickLogs) <= 50) Log(L"recogida: bloqueada, la pieza recibió daño (faltan %llu s)", left);
+                return false;
+            }
+            EnsurePickup((char*)self);
+            if (gContainerClass && gDropB >= 0 && IsA(self, gContainerClass)) ((char*)self)[gDropB] |= gDropM;
+            if (InterlockedIncrement(&gPickLogs) <= 50) Log(L"recogida: pieza recogida");
+        } __except (EXCEPTION_EXECUTE_HANDLER) { Log(L"recogida: error"); }
+    }
+    return gSTmuOrig(self, pc, index);
+}
+static bool PatchStructurePickup() {
+    const PickAddrs* P = (A == &kGame) ? &kPickGame : &kPickServer;
+    wchar_t dir[MAX_PATH]; ExeDir(dir);
+    wchar_t ini[MAX_PATH]; swprintf_s(ini, L"%s\\..\\..\\Saved\\Config\\%s\\GameUserSettings.ini", dir, A->cfg);
+    wchar_t v[32]; GetPrivateProfileStringW(L"ServerSettings", L"StructurePickupDamageCooldown", L"180", v, 32, ini);
+    double sec = _wtof(v); if (sec < 0) sec = 0;
+    gPickupCooldownMs = (ULONGLONG)(sec * 1000.0);
+    bool a = PatchJump(P->gmue, P->gmueHex, (void*)&HookStructGmue, P->gmueStolen, (void**)&gSGmueOrig);
+    bool b = PatchJump(P->perm, "48895c2408574883ec20488bda488bf9", (void*)&HookStructPerm, 16, (void**)&gSPermOrig);
+    bool c = PatchJump(P->tmu, "448944241848894c2408555356574156", (void*)&HookStructTmu, 16, (void**)&gSTmuOrig);
+    bool d = PatchJump(P->takeDamage, "4055565741554156488dac2460feffff", (void*)&HookStructTakeDamage, 16, (void**)&gSTakeDamageOrig);
+    Log(L"recogida de estructuras: daño %s", d ? L"sí" : L"NO");
+    Log(L"recogida de estructuras: menú %s, permiso %s, uso %s; espera tras daño %.0f s (StructurePickupDamageCooldown)",
+        a ? L"sí" : L"NO", b ? L"sí" : L"NO", c ? L"sí" : L"NO", sec);
+    return a && b && c && d;
+}
+
+// ---------------- 1.10: PURE PvP fase 4 — sin fusión de casas ----------------
+// La fusión es una opción del menú radial de otro jugador: «Merge-Tribe Accept Invitation To House: %s», opción 0x355, que añade
+// AShooterCharacter::GetMultiUseEntries (juego 0x4A5800, servidor 0x5114E0; entrada +0x220 de la tabla virtual) y ejecuta
+// TryMultiUse (juego 0x4A7430, servidor 0x512C50; entrada +0x6E0; switch de 0x320 a 0x370). Con PURE PvP la opción se quita del menú
+// y, en el servidor, TryMultiUse la rechaza. Aceptar la invitación normal (unirse sin fusionar) sigue igual.
+struct MergeAddrs { DWORD gmue; const char* gmueHex; int gmueStolen; DWORD tmu; };
+static const MergeAddrs kMergeGame   = { 0x4A5800, "488bc4488950105553488d68a84881ec48010000", 20, 0x4A7430 };
+static const MergeAddrs kMergeServer = { 0x5114E0, "488bc44889501055488d68c84881ec30010000", 19, 0x512C50 };
+static const int kMergeIndex = 0x355;
+static SGmueFn gCGmueOrig = nullptr; static STmuFn gCTmuOrig = nullptr;
+static uint64_t HookCharGmue(void* self, void* pc, void* entries) {
+    uint64_t r = gCGmueOrig(self, pc, entries);
+    if (gPvPActive) {
+        __try {
+            RawArray* e = (RawArray*)entries;
+            if (e && e->Data && e->Num > 0) {
+                for (int i = 0; i < e->Num; ) {
+                    if (*(int*)(e->Data + (size_t)i * 0x40 + 0x18) == kMergeIndex) {
+                        // Se quita la entrada (su texto se queda sin liberar: unos pocos bytes cada vez que se abre el menú con invitación).
+                        memmove(e->Data + (size_t)i * 0x40, e->Data + (size_t)(i + 1) * 0x40, (size_t)(e->Num - i - 1) * 0x40);
+                        e->Num--;
+                    } else ++i;
+                }
+            }
+        } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    }
+    return r;
+}
+static volatile LONG gMergeLogs = 0;
+static bool HookCharTmu(void* self, void* pc, int index) {
+    if (gPvPActive && index == kMergeIndex) {
+        if (InterlockedIncrement(&gMergeLogs) <= 20) Log(L"casas: fusión rechazada (PURE PvP)");
+        return false;
+    }
+    return gCTmuOrig(self, pc, index);
+}
+static bool PatchHouseMerge() {
+    const MergeAddrs* M = (A == &kGame) ? &kMergeGame : &kMergeServer;
+    bool a = PatchJump(M->gmue, M->gmueHex, (void*)&HookCharGmue, M->gmueStolen, (void**)&gCGmueOrig);
+    bool b = PatchJump(M->tmu, "48895c24205556574154415541564157", (void*)&HookCharTmu, 16, (void**)&gCTmuOrig);
+    Log(L"casas: fusión quitada del menú %s; rechazada al usarla %s", a ? L"sí" : L"NO", b ? L"sí" : L"NO");
+    return a && b;
 }
 
 // ---------------- Gancho de LoadGameMods ----------------
@@ -543,6 +959,7 @@ static uint64_t HookLoadMods(void* self, uint64_t a2, uint64_t a3, uint64_t a4) 
     Log(L"  fin de la carga de mods (resultado %llu)", (unsigned long long)(r & 0xFF));
     __try { PatchItemStacks(); } __except (EXCEPTION_EXECUTE_HANDLER) { Log(L"  (error al cambiar el apilado de objetos)"); }
     __try { PatchTowerLights(); } __except (EXCEPTION_EXECUTE_HANDLER) { Log(L"  (error al quitar las luces de las torres)"); }
+    __try { PatchPvPStations(); } __except (EXCEPTION_EXECUTE_HANDLER) { Log(L"  (error en el Hub y el Generador de PURE PvP)"); }
     return r;
 }
 static bool InstallLoadModsHook() {
@@ -763,7 +1180,7 @@ static bool PatchSlot(DWORD vt, int slot, DWORD expect, void* hook, void** orig,
 }
 static bool PatchElementAndStaff(bool& staff) {
     uint64_t act[64]; int na = ReadActiveMods(act, 64);
-    for (int i = 0; i < na; ++i) if (act[i] == 3846725168ull) gCFActive = true;
+    for (int i = 0; i < na; ++i) { if (act[i] == 3846725168ull) gCFActive = true; if (act[i] == 3853879694ull) gPvPActive = true; }
     // Se comprueban las cuatro entradas antes de tocar ninguna.
     const uint64_t* ev = reinterpret_cast<const uint64_t*>(gBase + A->essVt); const uint64_t* iv = reinterpret_cast<const uint64_t*>(gBase + A->itemVt);
     const uint64_t b = reinterpret_cast<uint64_t>(gBase);
@@ -855,7 +1272,7 @@ static bool PatchCombatMusic() {
 // El juego lo oculta al crearlo y lo muestra en tres sitios; con Community Fixes esos tres lo dejan oculto (visibilidad 2 = Hidden).
 // El resto de la ventana (tareas, avisos, desbloqueos) no cambia.
 static bool PatchQuestGuide() {
-    if (!A->guide[0] || !gCFActive) return false;
+    if (!A->guide[0] || !(gCFActive || gPvPActive)) return false;   // 1.10: también con PURE PvP
     const struct { int at; unsigned char was; } site[3] = { { 4, 0 }, { 3, 3 }, { 4, 0 } };
     const unsigned char op[3][3] = { { 0xC6, 0x44, 0x24 }, { 0xC6, 0x45, 0x18 }, { 0xC6, 0x44, 0x24 } };
     for (int i = 0; i < 3; ++i) {
@@ -951,6 +1368,27 @@ static int TeamOfActor(void* a) { return *(int*)((char*)a + A->teamOff); }
 // Es corta y no usa direcciones relativas a RIP: se copia entera y la copia hace de original.
 typedef void (*AdjustFn)(void*, void*, float*, void*, void*, void*);
 static AdjustFn gAdjustOrig = nullptr; static volatile LONG gDmgLogs = 0;
+// 1.12: PreventOfflinePvPConnectionInvincibleInterval (5 s por defecto): un jugador no recibe daño durante esos segundos tras conectarse.
+// Hora de conexión = AShooterPlayerState::CurrentLoginTime (segundos Unix; se comprueba que lo sean) del PlayerState del personaje
+// (APawn::PlayerState). Desplazamientos leídos de la reflexión al acabar LoadGameMods.
+static volatile LONG gLoginLogs = 0;
+static void PvPLoginProtect(void* victim, float* dmg) {
+    if (*dmg <= 0.f || gPawnPSOff < 0 || gLoginOff < 0 || gLoginProtect <= 0) return;
+    char* v = (char*)victim;
+    if (!Readable(v + gPawnPSOff, 8)) return;
+    char* ps = *(char**)(v + gPawnPSOff);
+    if (!ps || !Readable(ps + gLoginOff, 4)) return;
+    uint32_t login = *(uint32_t*)(ps + gLoginOff);
+    long long now = (long long)_time64(nullptr), dt = now - (long long)login;
+    if (login == 0 || dt < -60 || dt > 315360000LL) {   // no parece hora Unix: no se protege
+        if (InterlockedIncrement(&gLoginLogs) <= 3) Log(L"conexión: CurrentLoginTime=%u no parece hora Unix (ahora %lld): sin protección", login, now);
+        return;
+    }
+    if (dt < gLoginProtect) {
+        *dmg = 0.f;
+        if (InterlockedIncrement(&gLoginLogs) <= 20) Log(L"conexión: daño anulado (conectado hace %lld s; protección %.0f s)", dt, gLoginProtect);
+    }
+}
 static void HookAdjustDamage(void* gm, void* victim, float* dmg, void* ev, void* inst, void* causer) {
     if (gCFActive && victim && dmg && gTMN[gTMCur] > 0) {
         __try {
@@ -964,6 +1402,7 @@ static void HookAdjustDamage(void* gm, void* victim, float* dmg, void* ev, void*
             }
         } __except (EXCEPTION_EXECUTE_HANDLER) {}
     }
+    if (gPvPActive && victim && dmg) { __try { PvPLoginProtect(victim, dmg); } __except (EXCEPTION_EXECUTE_HANDLER) {} }
     gAdjustOrig(gm, victim, dmg, ev, inst, causer);
 }
 // «¿Es de este equipo?» (interfaz de estructuras: equipo en this-0x234; de personajes y criaturas: this-0x414).
@@ -994,15 +1433,22 @@ static bool PatchServerConsole() {
     unsigned char j[5] = { 0xE9 }; *(int32_t*)(j + 1) = (int32_t)(t - (site + 5));
     return WriteCode(site, j, 5);
 }
-static bool PatchTeams(bool& dmg, bool& perms, bool& srvCmd) {
-    dmg = perms = srvCmd = false;
+static bool gAdjustHooked = false;
+static bool InstallAdjustDamage() {
+    if (gAdjustHooked) return true;
     if (!A->adjustDamage) return false;
     static const char* kAdjHex = "4885d2745148895c2408574883ec20488b02488bf9488bca498bd8ff901007000084c07427488b4c24584885c9741d488b01ff900807000084c07410f30f1087";
     unsigned char* f = (unsigned char*)gBase + A->adjustDamage; unsigned char want[80]; int n = HexToBytes(kAdjHex, want);
     if (memcmp(f, want, n) == 0 && f[0x56] == 0xC3) {
         unsigned char* copy = (unsigned char*)VirtualAlloc(nullptr, 0x60, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
-        if (copy) { memcpy(copy, f, 0x57); gAdjustOrig = (AdjustFn)copy; dmg = PatchJump(A->adjustDamage, "4885d2745148895c2408574883ec20", (void*)&HookAdjustDamage, 15, nullptr); }
+        if (copy) { memcpy(copy, f, 0x57); gAdjustOrig = (AdjustFn)copy; gAdjustHooked = PatchJump(A->adjustDamage, "4885d2745148895c2408574883ec20", (void*)&HookAdjustDamage, 15, nullptr); }
     } else Log(L"  AdjustDamage no es la esperada: no se toca");
+    return gAdjustHooked;
+}
+static bool PatchTeams(bool& dmg, bool& perms, bool& srvCmd) {
+    dmg = perms = srvCmd = false;
+    if (!A->adjustDamage) return false;
+    dmg = InstallAdjustDamage();
     bool s1 = PatchJump(A->leafStruct, "3991ccfdffff0f94c0c3cccccccc", (void*)&HookLeafStruct, 14, nullptr);
     bool s2 = PatchJump(A->leafChar, "3991ecfbffff0f94c0c3cccccccc", (void*)&HookLeafChar, 14, nullptr);
     perms = s1 && s2;
@@ -1361,6 +1807,50 @@ static bool PatchProcessEvent(bool& profiling) {
     return true;
 }
 
+// ---------------- 1.8: muestreo de CPU (solo con el fichero DNLModLoader.sample junto al ejecutable) ----------------
+// Para medir el coste del código nativo (las torres elementales son C++ puro, el diagnóstico de eventos no las ve): un hilo detiene
+// el hilo principal del juego 1000 veces por segundo, anota su dirección de instrucción (por tramos de 256 bytes del ejecutable) y
+// cada 20 s escribe en el registro los 40 tramos con más muestras. Sin el fichero no se hace nada.
+static DWORD gMainThreadId = 0;
+static DWORD WINAPI SamplerThread(LPVOID) {
+    HANDLE th = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION, FALSE, gMainThreadId);
+    if (!th) { Log(L"muestreo: no se pudo abrir el hilo principal"); return 0; }
+    auto nt = (IMAGE_NT_HEADERS64*)(gBase + ((IMAGE_DOS_HEADER*)gBase)->e_lfanew);
+    const uint64_t base = (uint64_t)gBase, size = nt->OptionalHeader.SizeOfImage, nb = size >> 8;
+    uint32_t* cnt = (uint32_t*)VirtualAlloc(nullptr, nb * 4, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    if (!cnt) return 0;
+    timeBeginPeriod(1);
+    Log(L"muestreo: activo (hilo %u)", gMainThreadId);
+    for (int round = 0; ; ++round) {
+        memset(cnt, 0, nb * 4); uint32_t total = 0, outside = 0;
+        DWORD t0 = GetTickCount();
+        while (GetTickCount() - t0 < 20000) {
+            Sleep(1);
+            if (SuspendThread(th) == (DWORD)-1) continue;
+            CONTEXT c; c.ContextFlags = CONTEXT_CONTROL;
+            BOOL ok = GetThreadContext(th, &c);
+            ResumeThread(th);
+            if (!ok) continue;
+            ++total;
+            if (c.Rip >= base && c.Rip < base + size) cnt[(c.Rip - base) >> 8]++; else ++outside;
+        }
+        Log(L"muestreo %d: %u muestras, %u fuera del ejecutable (%.1f%%)", round, total, outside, total ? outside * 100.0 / total : 0.0);
+        for (int k = 0; k < 40; ++k) {
+            uint64_t best = 0; uint32_t bv = 0;
+            for (uint64_t i = 0; i < nb; ++i) if (cnt[i] > bv) { bv = cnt[i]; best = i; }
+            if (!bv) break;
+            Log(L"  %6.2f%%  +0x%llX", bv * 100.0 / (total ? total : 1), (unsigned long long)(best << 8));
+            cnt[best] = 0;
+        }
+    }
+}
+static void StartSampler() {
+    wchar_t flag[MAX_PATH]; GetModuleFileNameW(nullptr, flag, MAX_PATH);
+    if (wchar_t* s = wcsrchr(flag, L'\\')) wcscpy_s(s + 1, MAX_PATH - (s + 1 - flag), L"DNLModLoader.sample");
+    if (GetFileAttributesW(flag) == INVALID_FILE_ATTRIBUTES || !gMainThreadId) return;
+    if (HANDLE h = CreateThread(nullptr, 0, SamplerThread, nullptr, 0, nullptr)) CloseHandle(h);
+}
+
 static DWORD WINAPI Worker(LPVOID) {
     wchar_t dir[MAX_PATH]; ExeDir(dir);
     wchar_t saved[MAX_PATH]; swprintf_s(saved, L"%s\\..\\..\\Saved", dir); CreateDirectoryW(saved, nullptr);
@@ -1399,10 +1889,18 @@ static DWORD WINAPI Worker(LPVOID) {
         bool tDmg = false, tPerm = false, tCmd = false; PatchTeams(tDmg, tPerm, tCmd);
         Log(L"Teams: daño entre miembros %s; permisos de estructuras y criaturas %s; mapa de equipos %s",
             tDmg ? L"enganchado" : L"NO", tPerm ? L"enganchados" : L"NO", tCmd ? L"sí" : L"NO");
-        Log(L"torres por grupos %s", PatchTowerGroups() ? L"enganchadas" : L"NO");
         bool prof = false; bool pe = PatchProcessEvent(prof);
         Log(L"efectos por golpe limitados %s%s", pe ? L"sí" : L"NO", prof ? L"; diagnóstico de eventos ACTIVADO (DNLModLoader.profile)" : L"");
     } else Log(L"Teams: sin cambios (Community Fixes no está activo)");
+    if (gCFActive || gPvPActive) Log(L"torres por grupos %s", PatchTowerGroups() ? L"enganchadas" : L"NO");
+    Log(L"PURE PvP %s", gPvPActive ? L"activo" : L"no activo");
+    if (gPvPActive) {
+        PatchStructurePickup();
+        PatchHouseMerge();
+        PatchPlatformFloors();
+        Log(L"conexión: gancho de daño %s", InstallAdjustDamage() ? L"sí" : L"NO");
+    }
+    StartSampler();
     return 0;
 }
 
@@ -1417,6 +1915,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID) {
         wchar_t off[MAX_PATH]; wcscpy_s(off, exe); if (wchar_t* s = wcsrchr(off, L'\\')) wcscpy_s(s + 1, MAX_PATH - (s + 1 - off), L"DNLModLoader.disable");
         if (GetFileAttributesW(off) != INVALID_FILE_ATTRIBUTES) return TRUE;
         InitializeCriticalSection(&gLogLock);
+        gMainThreadId = GetCurrentThreadId();
         gBase = (char*)GetModuleHandleW(nullptr);
         if (HANDLE h = CreateThread(nullptr, 0, Worker, nullptr, 0, nullptr)) CloseHandle(h);
     }

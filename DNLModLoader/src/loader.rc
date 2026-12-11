@@ -2,8 +2,8 @@
 #include <winver.h>
 
 VS_VERSION_INFO VERSIONINFO
- FILEVERSION     1,7,0,0
- PRODUCTVERSION  1,7,0,0
+ FILEVERSION     1,12,3,0
+ PRODUCTVERSION  1,12,3,0
  FILEFLAGSMASK   VS_FFI_FILEFLAGSMASK
  FILEFLAGS       0
  FILEOS          VOS_NT_WINDOWS32
@@ -15,11 +15,11 @@ BEGIN
         BLOCK "040904B0"
         BEGIN
             VALUE "FileDescription",  "DNL Mod Loader - fixes mod loading in Dark and Light (version.dll proxy)\0"
-            VALUE "FileVersion",      "1.7.0.0\0"
+            VALUE "FileVersion",      "1.12.3.0\0"
             VALUE "InternalName",     "DNLModLoader\0"
             VALUE "OriginalFilename", "version.dll\0"
             VALUE "ProductName",      "DNL Mod Loader\0"
-            VALUE "ProductVersion",   "1.7\0"
+            VALUE "ProductVersion",   "1.12.3\0"
             VALUE "Comments",         "Community fix for Dark and Light (build 4388726). Not affiliated with Snail Games.\0"
         END
     END
