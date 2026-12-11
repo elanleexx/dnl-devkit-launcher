@@ -25,7 +25,7 @@
 #include <intrin.h>
 #include "version_exports.h"
 
-static const wchar_t* kVersion = L"1.12.3";
+static const wchar_t* kVersion = L"1.13";
 static FILE* gLog = nullptr;
 static CRITICAL_SECTION gLogLock;
 static char* gBase = nullptr;
@@ -672,9 +672,26 @@ static bool PvPBool(const wchar_t* key, bool def) {
 static unsigned char* AllocNear(unsigned char* target, size_t size);
 static bool ObjName(void* obj, wchar_t* out, int max);
 static int gFloorLimit = 0; static bool gAllowFloors = false; static volatile LONG gFloorLogs = 0;
-static int PlatformHeight(char* dino, float z, int orig) {
+// 1.13: OverrideStructurePlatformPrevention (PDF: False). Con False, las torretas y pinchos no se pueden poner sobre una montura con
+// plataforma: en el mismo puente llega en r9 la estructura que se coloca (r13 del juego, comprobado en 0x36E54D / servidor 0x3D24ED,
+// «test byte [r13+bAllowAttachToSaddle], 2»). Torretas y pinchos se reconocen por el nombre de la clase. El límite pasa a -1000000.
+static bool gOverridePlatform = false; static void* gTurretCls = nullptr; static bool gTurretIs = false; static volatile LONG gTurretLogs = 0;
+static bool IsTurretOrSpike(char* st) {
+    void* c = nullptr; __try { c = st ? *(void**)(st + 0x10) : nullptr; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    if (!c) return false;
+    if (c == gTurretCls) return gTurretIs;
+    wchar_t nm[160] = L""; bool r = false;
+    __try { if (ObjName(c, nm, 160)) r = wcsstr(nm, L"ElementTower") || wcsstr(nm, L"Spike") || wcsstr(nm, L"PikeWall") || wcsstr(nm, L"Turret"); }
+    __except (EXCEPTION_EXECUTE_HANDLER) { r = false; }
+    gTurretCls = c; gTurretIs = r; return r;
+}
+static int PlatformHeight(char* dino, float z, int orig, char* st) {
     int lim = orig;
     if (gPvPActive && !gAllowFloors && gFloorLimit > 0 && gFloorLimit < orig) lim = gFloorLimit;
+    if (gPvPActive && !gOverridePlatform && IsTurretOrSpike(st)) {
+        if (InterlockedIncrement(&gTurretLogs) <= 20) Log(L"plataforma: torreta o pinchos sobre una montura: no se puede (OverrideStructurePlatformPrevention=False)");
+        return -1000000;
+    }
     // 1.12.2: la comprobación corre en cada fotograma mientras se mueve la pieza fantasma; solo se anota cuando la altura cambia 25 o más.
     static float last = -1e9f;
     if (fabsf(z - last) >= 25.f && InterlockedIncrement(&gFloorLogs) <= 400) {
@@ -686,6 +703,7 @@ static int PlatformHeight(char* dino, float z, int orig) {
 }
 static void PatchPlatformFloors() {
     gAllowFloors = PvPBool(L"bAllowPlatformSaddleMultiFloors", false);
+    gOverridePlatform = PvPBool(L"OverrideStructurePlatformPrevention", false);
     // 1.12.3: medido en la aeronave (11-dic, 1.12.2): pieza fantasma sobre la cubierta 589, techo del primer piso 664, pared del segundo
     // piso 847, techo del segundo 1047 (alturas respecto a la montura). 760 deja el primer piso con su techo y no el segundo.
     wchar_t v[32]; PvPSetting(L"PlatformSaddleFloorHeight", L"760", v, 32); gFloorLimit = _wtoi(v);
@@ -704,6 +722,7 @@ static void PatchPlatformFloors() {
         0xF3, 0x0F, 0x7F, 0x5C, 0x24, 0x40, 0xF3, 0x0F, 0x7F, 0x64, 0x24, 0x50,      // [rsp+40],xmm3; [rsp+50],xmm4
         0xF3, 0x0F, 0x7F, 0x6C, 0x24, 0x60,                                          // [rsp+60],xmm5
         0x48, 0x8B, 0xC8, 0x44, 0x8B, 0x80, 0, 0, 0, 0,                              // mov rcx,rax; mov r8d,[rax+off]
+        0x4D, 0x8B, 0xCD,                                                            // mov r9, r13 (estructura)
         0x48, 0xB8, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xD0,                              // mov rax, PlatformHeight; call rax
         0x66, 0x0F, 0x6E, 0xC0,                                                      // movd xmm0, eax
         0xF3, 0x0F, 0x6F, 0x4C, 0x24, 0x20, 0xF3, 0x0F, 0x6F, 0x54, 0x24, 0x30,      // restaurar xmm1..xmm5
@@ -721,6 +740,7 @@ static void PatchPlatformFloors() {
     unsigned char j5[8] = { 0xE9, 0, 0, 0, 0, 0x0F, 0x1F, 0x00 };
     int32_t rel = (int32_t)(t - (site + 5)); memcpy(j5 + 1, &rel, 4);
     if (!WriteCode(site, j5, 8)) return;
+    Log(L"torretas y pinchos en plataformas: OverrideStructurePlatformPrevention=%s", gOverridePlatform ? L"True (se permiten)" : L"False (no se permiten)");
     Log(L"pisos en plataformas: bAllowPlatformSaddleMultiFloors=%s; PlatformSaddleFloorHeight=%d (%s)", gAllowFloors ? L"True" : L"False", gFloorLimit,
         gAllowFloors || gFloorLimit <= 0 ? L"sin cambio; se anotan las alturas" : L"límite de altura activo");
 }
@@ -938,6 +958,157 @@ static bool PatchHouseMerge() {
     bool b = PatchJump(M->tmu, "48895c24205556574154415541564157", (void*)&HookCharTmu, 16, (void**)&gCTmuOrig);
     Log(L"casas: fusión quitada del menú %s; rechazada al usarla %s", a ? L"sí" : L"NO", b ? L"sí" : L"NO");
     return a && b;
+}
+
+// 1.13: MaxNumberOfPlayersInTribe (PDF: 6 en Game.ini [/script/dnl.shootergamemode]; 0 = sin límite). AShooterPlayerState::AddToTribe
+// (juego 0x5C5A00, servidor 0x62AD00; hallada por su puente execAddToTribe, juego 0xBE2010) recibe rcx = PlayerState, rdx = FTribeData
+// de la casa nueva, r8b = bMergeTribe, r9b = bForce. La propia función ya rechaza si FTribeData+0xB8 (límite de la casa, 0 = ninguno) es
+// <= número de miembros (TArray de ID en +0x28, Num en +0x30). El gancho hace lo mismo con el ajuste, salvo con bForce (órdenes de admin).
+typedef uint64_t (*AddTribeFn)(void*, char*, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
+static AddTribeFn gAddTribeOrig = nullptr; static int gMaxTribe = 0; static volatile LONG gTribeLogs = 0;
+static uint64_t HookAddToTribe(void* ps, char* tribe, uint64_t merge, uint64_t force, uint64_t a5, uint64_t a6, uint64_t a7, uint64_t a8) {
+    if (gPvPActive && gMaxTribe > 0 && !(force & 0xFF) && tribe) {
+        int n = -1; __try { n = *(int*)(tribe + 0x30); } __except (EXCEPTION_EXECUTE_HANDLER) {}
+        if (n >= gMaxTribe) {
+            if (InterlockedIncrement(&gTribeLogs) <= 50) Log(L"casas: ingreso rechazado, la casa ya tiene %d miembros (MaxNumberOfPlayersInTribe=%d)", n, gMaxTribe);
+            return 0;
+        }
+    }
+    return gAddTribeOrig(ps, tribe, merge, force, a5, a6, a7, a8);
+}
+static bool PatchTribeLimit() {
+    wchar_t v[32]; PvPSetting(L"MaxNumberOfPlayersInTribe", L"0", v, 32); gMaxTribe = _wtoi(v);   // PDF: 0 = sin límite (recomienda 4, 6 o 10)
+    const bool game = (A == &kGame);
+    bool ok = game ? PatchJump(0x5C5A00, "40555356574156488dac2430ffffff", (void*)&HookAddToTribe, 15, (void**)&gAddTribeOrig)
+                   : PatchJump(0x62AD00, "4053555657" "4881ecb8010000" "83b9a83a000000", (void*)&HookAddToTribe, 19, (void**)&gAddTribeOrig);
+    Log(L"casas: límite de miembros %d (MaxNumberOfPlayersInTribe; 0 = sin límite), gancho %s", gMaxTribe, ok ? L"sí" : L"NO");
+    return ok;
+}
+
+// ---------------- 1.13: resto de ajustes .ini de PURE PvP (valores por defecto = los del PDF) ----------------
+// Ayudante: escribe bytes solo si los actuales son los esperados.
+static bool PatchBytes(DWORD rva, const char* expHex, const void* bytes, size_t n, size_t at) {
+    unsigned char w[32]; int k = HexToBytes(expHex, w); unsigned char* p = (unsigned char*)gBase + rva;
+    if (memcmp(p, w, k) != 0) { Log(L"  bytes inesperados en %X: no se toca", rva); return false; }
+    return WriteCode(p + at, bytes, n);
+}
+// Puente de 5 bytes: copia de «n» bytes originales con código delante; vuelve a rva+n. Devuelve false si no hay memoria cerca.
+static bool Bridge(DWORD rva, const char* expHex, size_t n, const unsigned char* pre, size_t preN) {
+    unsigned char w[32]; int k = HexToBytes(expHex, w); unsigned char* site = (unsigned char*)gBase + rva;
+    if (k < (int)n || memcmp(site, w, k) != 0) { Log(L"  bytes inesperados en %X: no se toca", rva); return false; }
+    unsigned char* t = AllocNear(site, 64); if (!t || llabs((long long)(t - (site + 5))) > 0x7FFF0000LL) return false;
+    size_t o = 0; memcpy(t, pre, preN); o += preN; memcpy(t + o, site, n); o += n;
+    t[o] = 0xE9; int32_t back = (int32_t)((site + n) - (t + o + 5)); memcpy(t + o + 1, &back, 4);
+    unsigned char j[16]; j[0] = 0xE9; int32_t rel = (int32_t)(t - (site + 5)); memcpy(j + 1, &rel, 4);
+    for (size_t i = 5; i < n; ++i) j[i] = 0x90;
+    return WriteCode(site, j, n);
+}
+
+// bPvPDinoDecay (PDF: True). Las dos comprobaciones del decaimiento de criaturas (juego 0x279D43 y 0x28B8F7, servidor 0x2E0673 y
+// 0x2F238D) saltan si GameState.bServerPVE (+0x4EC / +0x5AC) es falso. Con True se anula ese salto (je de 6 bytes → nop): las criaturas
+// de casas inactivas también se pierden en PvP, con el periodo y bDisableDinoDecayPvE del juego.
+static void PatchDinoDecay() {
+    bool on = PvPBool(L"bPvPDinoDecay", true);
+    if (!on) { Log(L"decaimiento de criaturas en PvP: bPvPDinoDecay=False (como el juego)"); return; }
+    const bool game = (A == &kGame); const unsigned char nop6[6] = { 0x66, 0x0F, 0x1F, 0x44, 0x00, 0x00 };
+    bool a = game ? PatchBytes(0x279D43, "80b8ec040000000f84", nop6, 6, 7) : PatchBytes(0x2E0673, "80b8ac050000000f84", nop6, 6, 7);
+    bool b = game ? PatchBytes(0x28B8F7, "4038b8ec0400000f84", nop6, 6, 7) : PatchBytes(0x2F238D, "4038b8ac0500000f84", nop6, 6, 7);
+    Log(L"decaimiento de criaturas en PvP: bPvPDinoDecay=True, %s", a && b ? L"activo" : L"NO aplicado");
+}
+
+// OnlyDecayUnsnappedCoreStructures (PDF: True, «acelera el decaimiento de cimientos y pilares sueltos»). La función que da la hora en
+// que una estructura queda abandonada en PvP (juego 0x381050, servidor 0x3E5660: [+0x760] + multiplicador × periodo; la usa la opción
+// de demoler de bPvPStructureDecay) se engancha: un cimiento o pilar sin nada enganchado ni encima (LinkedStructures, StructuresPlacedOnFloor,
+// PrimarySnappedStructureChild/Parent vacíos) queda abandonado como mucho FastDecayInterval segundos (43200 = 12 h, como ARK) después.
+typedef double (*DecayFn)(char*);
+static DecayFn gDecayOrig = nullptr; static bool gFastDecay = true; static double gFastInterval = 43200.0; static volatile LONG gDecayLogs = 0;
+static double HookDecayTime(char* st) {
+    double r = gDecayOrig(st);
+    if (!gPvPActive || !gFastDecay || !st) return r;
+    __try {
+        const int d = (A == &kGame) ? 0 : 0xC0;
+        bool foundation = (*(unsigned char*)(st + 0x618 + d) & 0x80) != 0, pillar = false;
+        if (!foundation) { wchar_t nm[160] = L""; void* c = *(void**)(st + 0x10); if (c && ObjName(c, nm, 160)) pillar = wcsstr(nm, L"Pillar") != nullptr; }
+        if (!foundation && !pillar) return r;
+        if (*(int*)(st + 0x7A8 + d + 8) != 0 || *(int*)(st + 0x7C8 + d + 8) != 0) return r;
+        if (*(void**)(st + 0x800 + d) || *(void**)(st + 0x808 + d)) return r;
+        double fast = *(double*)(st + 0x760 + d) + gFastInterval;
+        if (fast < r) {
+            if (InterlockedIncrement(&gDecayLogs) <= 20) Log(L"decaimiento: %s suelto, abandonado antes (%.0f s en vez de %.0f s)", foundation ? L"cimiento" : L"pilar", gFastInterval, r - *(double*)(st + 0x760 + d));
+            return fast;
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    return r;
+}
+static void PatchFastDecay() {
+    gFastDecay = PvPBool(L"OnlyDecayUnsnappedCoreStructures", true);
+    wchar_t v[32]; PvPSetting(L"FastDecayInterval", L"43200", v, 32); gFastInterval = _wtof(v); if (gFastInterval <= 0) gFastInterval = 43200.0;
+    if (!gFastDecay) { Log(L"cimientos sueltos: OnlyDecayUnsnappedCoreStructures=False (como el juego)"); return; }
+    bool ok = PatchJump((A == &kGame) ? 0x381050 : 0x3E5660, "40534883ec20488b01488bd9ff90f0000000", (void*)&HookDecayTime, 18, (void**)&gDecayOrig);
+    Log(L"cimientos sueltos: OnlyDecayUnsnappedCoreStructures=True, abandonados a los %.0f s (FastDecayInterval), gancho %s", gFastInterval, ok ? L"sí" : L"NO");
+}
+
+// bDisableStructurePlacementCollision (PDF: False = como el juego). Con True se anula la única lectura de bUsePlacementCollisionCheck
+// (juego 0x3779A2 «test byte [r14+0x678], 4», servidor 0x3DB806 «[r14+0x738]»): el inmediato pasa a 0, como si ninguna pieza lo tuviera.
+static void PatchPlacementCollision() {
+    if (!PvPBool(L"bDisableStructurePlacementCollision", false)) { Log(L"colisión al colocar: bDisableStructurePlacementCollision=False (como el juego)"); return; }
+    const unsigned char zero = 0;
+    bool ok = (A == &kGame) ? PatchBytes(0x3779A2, "41f6867806000004", &zero, 1, 7) : PatchBytes(0x3DB806, "41f6863807000004", &zero, 1, 7);
+    Log(L"colisión al colocar: bDisableStructurePlacementCollision=True, comprobación %s", ok ? L"quitada" : L"NO cambiada");
+}
+
+// bForceCanRideFliers (PDF: True = como el juego). Con False, APrimalDinoCharacter::CanRide (juego 0x2663D0, servidor 0x2CBE00) dice
+// que no a las criaturas voladoras (bIsFlyerDino: juego +0x7EF bit 0, servidor +0x8AF).
+typedef uint64_t (*CanRideFn)(char*, void*, void*, void*, uint64_t, uint64_t);
+static CanRideFn gCanRideOrig = nullptr; static volatile LONG gRideLogs = 0;
+static uint64_t HookCanRide(char* dino, void* pawn, void* a3, void* a4, uint64_t a5, uint64_t a6) {
+    uint64_t r = gCanRideOrig(dino, pawn, a3, a4, a5, a6);
+    if (gPvPActive && (r & 0xFF)) {
+        bool flyer = false; __try { flyer = (*(unsigned char*)(dino + ((A == &kGame) ? 0x7EF : 0x8AF)) & 1) != 0; } __except (EXCEPTION_EXECUTE_HANDLER) {}
+        if (flyer) { if (InterlockedIncrement(&gRideLogs) <= 20) Log(L"montar: criatura voladora rechazada (bForceCanRideFliers=False)"); return r & ~(uint64_t)0xFF; }
+    }
+    return r;
+}
+static void PatchRideFliers() {
+    if (PvPBool(L"bForceCanRideFliers", true)) { Log(L"montar voladores: bForceCanRideFliers=True (como el juego)"); return; }
+    bool ok = PatchJump((A == &kGame) ? 0x2663D0 : 0x2CBE00, "4055535741544157488dac24b0feffff", (void*)&HookCanRide, 16, (void**)&gCanRideOrig);
+    Log(L"montar voladores: bForceCanRideFliers=False, gancho %s", ok ? L"sí" : L"NO");
+}
+
+// ClampItemSpoilingTimes (PDF: False = como el juego). Al crear o apilar un objeto, el juego alarga su caducidad con
+// GlobalSpoilingTimeMultiplier (juego 0x30E2E0, 0x31B44E, 0x2F8679; servidor 0x372BA0, 0x3801CE, 0x35D7D9: «movss [reg+0x3F8], xmm0»
+// con rax = objeto por defecto de la clase). Con True un puente deja antes el valor en minss(xmm0, SpoilingTime de la clase).
+static void PatchSpoilClamp() {
+    if (!PvPBool(L"ClampItemSpoilingTimes", false)) { Log(L"caducidad: ClampItemSpoilingTimes=False (como el juego)"); return; }
+    const unsigned char pre[8] = { 0xF3, 0x0F, 0x5D, 0x80, 0xF8, 0x03, 0x00, 0x00 };   // minss xmm0, [rax+0x3F8]
+    const bool game = (A == &kGame); int n = 0;
+    struct S { DWORD rva; const char* hex; } g[3] = { { 0x30E2E0, "f30f1183f8030000" }, { 0x31B44E, "f30f1186f8030000" }, { 0x2F8679, "f30f1186f8030000" } },
+                                             sv[3] = { { 0x372BA0, "f30f1183f8030000" }, { 0x3801CE, "f30f1186f8030000" }, { 0x35D7D9, "f30f1186f8030000" } };
+    for (int i = 0; i < 3; ++i) { const S& x = game ? g[i] : sv[i]; if (Bridge(x.rva, x.hex, 8, pre, sizeof pre)) ++n; }
+    Log(L"caducidad: ClampItemSpoilingTimes=True, %d de 3 puntos limitados a la caducidad de la clase", n);
+}
+
+// EnableExtraStructurePreventionVolumes (PDF: True, «impide construir en zonas clave del mapa»). Las zonas de no construcción de las
+// mazmorras (Air Temple, Lava Cave, Ice Cave, FKD) llevan bOnlyPreventInPvE. La comprobación (juego 0x62EFD0, servidor la misma en
+// 0x693700) solo pasa por «test al,1 (bOnlyPreventInPvE); jne saltar zona» cuando la partida NO es PvE. Con True los dos «je» que llevan
+// a esa prueba (copia del cliente [+0x747] y GameState.bServerPVE) se redirigen a la prueba siguiente: en PvP esas zonas también cuentan.
+static void PatchPreventionVolumes() {
+    if (!PvPBool(L"EnableExtraStructurePreventionVolumes", true)) { Log(L"zonas de no construcción: EnableExtraStructurePreventionVolumes=False (como el juego)"); return; }
+    const bool game = (A == &kGame); const unsigned char r1 = 0x11, r2 = 0x0D;
+    bool a = game ? PatchBytes(0x62F0A2, "4438ab470700007409", &r1, 1, 8) : PatchBytes(0x693782, "4438ab070800007409", &r1, 1, 8);
+    bool b = game ? PatchBytes(0x62F130, "4438adec0400007409", &r2, 1, 8) : PatchBytes(0x693810, "4438adac0500007409", &r2, 1, 8);
+    Log(L"zonas de no construcción: EnableExtraStructurePreventionVolumes=True, zonas de mazmorra activas también en PvP: %s", a && b ? L"sí" : L"NO");
+}
+
+static void PatchPvPSettings() {
+    PatchPreventionVolumes();
+    PatchDinoDecay();
+    PatchFastDecay();
+    PatchPlacementCollision();
+    PatchRideFliers();
+    PatchSpoilClamp();
+    wchar_t v[32]; PvPSetting(L"bClampHomeServerXP", L"False", v, 32);
+    Log(L"bClampHomeServerXP=%s: sin efecto (Dark and Light no tiene clústeres de servidores)", v);
 }
 
 // ---------------- Gancho de LoadGameMods ----------------
@@ -1897,7 +2068,9 @@ static DWORD WINAPI Worker(LPVOID) {
     if (gPvPActive) {
         PatchStructurePickup();
         PatchHouseMerge();
+        PatchTribeLimit();
         PatchPlatformFloors();
+        PatchPvPSettings();
         Log(L"conexión: gancho de daño %s", InstallAdjustDamage() ? L"sí" : L"NO");
     }
     StartSampler();

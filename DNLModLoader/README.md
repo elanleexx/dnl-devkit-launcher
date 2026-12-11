@@ -396,7 +396,7 @@ prólogo de 23 bytes; es la que enlaza OnSystemFinished con WorldSettings.Pooled
 otra igual a menos de 2,5 m hace menos de 0,15 s, o si van más de 30 en el último segundo. El llamador 0x74785B, que no comprueba el
 nulo, nunca se limita. Con criatura atacando a las torres: ~60 -> ~69 FPS de media (sin ataque ~87). CORRECTO en partida.
 
-## Versiones 1.8 a 1.12.3 (10 y 11-dic-2026): PURE PvP
+## Versiones 1.8 a 1.13 (10 y 11-dic-2026): PURE PvP
 
 Todo lo de esta sección solo se activa con **PURE PvP** (Workshop `3853879694`, carpeta `-441087602`) entre los mods activos (`gPvPActive`). Sin él, el cargador se comporta como la 1.7. PURE PvP es un mod aparte de Community Fixes; si están los dos, mandan las reglas de PURE PvP.
 
@@ -406,6 +406,16 @@ Todo lo de esta sección solo se activa con **PURE PvP** (Workshop `3853879694`,
 - **1.11.3, astillero y Heavy Cannon:** con `EnableAirships=False` (por defecto) el astillero solo se fabrica dentro de otro astillero, así que no se pueden hacer astilleros ni aeronaves. El Heavy Cannon se fabrica en el WorkBench (`PrimalInventoryBP_AnvilBench`) en lugar del astillero. Se cambia `CraftingRequiresInventoryComponent` (+0x760) de los dos objetos, también en el gancho del árbol, porque la lista de la estación se arma antes de cargar los mods. En ese gancho solo se usa `StaticFindObject` (juego 0xE9CB70, servidor 0xEE6EA0): cargar paquetes ahí o quitar recompensas del árbol cerraba el juego al entrar en la partida (1.11 y 1.11.2).
 - **1.12, protección al conectarse:** `PreventOfflinePvPConnectionInvincibleInterval` (5 s por defecto). En `AdjustDamage`, si la víctima es un jugador que se conectó hace menos de ese tiempo (`AShooterPlayerState::CurrentLoginTime`, juego +0x3CF8), el daño es 0. Sin probar con dos jugadores.
 - **1.12.3, un piso en las plataformas:** con `bAllowPlatformSaddleMultiFloors=False` (por defecto), ninguna pieza puede quedar a `PlatformSaddleFloorHeight` (760 por defecto) o más sobre la montura. Se pasa por la comparación con `APrimalDinoCharacter::MaxSaddleStructuresHeight` (juego 0x36E532 / servidor 0x3D24D2; +0x1AC0 / +0x1B80). Medido en la aeronave: techo del primer piso 647-664, pared del segundo piso 847-864. El bloqueo nativo `bPreventPlatformSaddleMultiFloors` no actúa en la aeronave. CORRECTO en partida (11-dic-2026).
+- **1.13, resto de ajustes del PDF** (valores por defecto = los de su lista de referencia):
+  - `MaxNumberOfPlayersInTribe` (0 = sin límite): `AShooterPlayerState::AddToTribe` (juego 0x5C5A00 / servidor 0x62AD00) rechaza el ingreso si la casa (+0x30 = miembros) ya está llena; no limita las órdenes con `bForce`.
+  - `bPvPDinoDecay` (True): se anulan los dos saltos «si no es PvE» del decaimiento de criaturas (juego 0x279D43 y 0x28B8F7 / servidor 0x2E0673 y 0x2F238D).
+  - `OnlyDecayUnsnappedCoreStructures` (True) y `FastDecayInterval` (43200, ajuste propio): gancho de la hora de abandono en PvP (juego 0x381050 / servidor 0x3E5660). Un cimiento o pilar sin nada enganchado ni encima queda abandonado a los `FastDecayInterval` segundos.
+  - `bDisableStructurePlacementCollision` (False): con True el inmediato de `test byte [r14+bUsePlacementCollisionCheck], 4` (juego 0x3779A2 / servidor 0x3DB806) pasa a 0.
+  - `OverrideStructurePlatformPrevention` (False): en el puente de alturas de plataforma se pasa también la estructura (r13); torretas y pinchos (nombre con ElementTower, Spike, PikeWall o Turret) no se pueden poner sobre una montura. CORRECTO en partida (11-dic-2026).
+  - `bForceCanRideFliers` (True): con False, `APrimalDinoCharacter::CanRide` (juego 0x2663D0 / servidor 0x2CBE00) dice que no a `bIsFlyerDino`.
+  - `ClampItemSpoilingTimes` (False): con True, un puente con `minss` en los tres puntos donde se guarda la caducidad (juego 0x30E2E0, 0x31B44E, 0x2F8679 / servidor 0x372BA0, 0x3801CE, 0x35D7D9).
+  - `EnableExtraStructurePreventionVolumes` (True): las zonas de no construcción con `bOnlyPreventInPvE` (mazmorras Air Temple, Lava Cave, Ice Cave y FKD) cuentan también en PvP. En la comprobación de zonas (juego 0x62EFD0 / servidor 0x693700) se redirigen los dos `je` que llevan a la prueba de esa marca.
+  - `bClampHomeServerXP`: se acepta y no hace nada (DnL no tiene clústeres).
 
 **Dónde se leen los ajustes:** todos valen en `GameUserSettings.ini`, sección `[ServerSettings]` (carpeta `WindowsNoEditor` en el juego y `WindowsServer` en el servidor dedicado). Los de la 1.12 también se aceptan en `Game.ini`, sección `[/script/dnl.shootergamemode]`, que tiene prioridad.
 
