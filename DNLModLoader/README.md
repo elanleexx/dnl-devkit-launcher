@@ -420,3 +420,11 @@ Todo lo de esta sección solo se activa con **PURE PvP** (Workshop `3853879694`,
 **Dónde se leen los ajustes:** todos valen en `GameUserSettings.ini`, sección `[ServerSettings]` (carpeta `WindowsNoEditor` en el juego y `WindowsServer` en el servidor dedicado). Los de la 1.12 también se aceptan en `Game.ini`, sección `[/script/dnl.shootergamemode]`, que tiene prioridad.
 
 **Estado:** probado en partida local (el juego hace de servidor). En servidor dedicado está sin probar; las direcciones del servidor se sacaron del mismo patrón de bytes.
+
+## Versión 1.14 (12-dic-2026): fallos de los probadores de PURE PvP
+
+- **Cierre del servidor con los Soul Bind Scrolls (fallo del juego, se corrige siempre).** Al morir o viajar entre nodos se guardan dos listas por jugador; al guardar la segunda (servidor 0x583A80) el juego la vacía con el número de elementos de la primera. Con botín completo la segunda está vacía y el `memmove` sale con tamaño negativo. Un byte: servidor 0x583B98+3, juego 0x51C2D6+3 (0x20 -> 0x30).
+- **Mods del servidor al unirse (juego 0x17FFD5B y 0x17FFE64).** El cliente recibe del servidor la lista de mods (`UPendingNetGame`+0xE0), pero con ID altos no encontraba sus datos y se saltaba `LoadGameMods`; el cargador, además, solo miraba el `ActiveMods` del jugador. Ahora se usa la lista del servidor: recogida, Heavy Cannon, candado, música de combate y árbol existen también en el cliente. `gCFActive`/`gPvPActive` se recalculan en cada carga y al unirse (`ApplySessionMods`); los cambios de bytes de PURE PvP se quitan y se reponen (`ToggleGroup`).
+- **Spell Generator y Magic Ammo Hub:** `bSupportsLocking` a 1 (sin él no salía «Lock»), y encender/apagar (0x258) y alcance (0x1773 / 0x138C) solo para la casa, con el mismo permiso que las torres.
+- **Zonas de no construcción:** el comedero de domar (`DAL_FeedingTrough_BP_Tame`) se permite en las mazmorras. Función del servidor: 0x6936B0 (antes anotada como 0x693700).
+- Comprobado cargando los dos ejecutables en memoria sin ejecutarlos: todos los sitios coinciden. Sin probar en el juego.

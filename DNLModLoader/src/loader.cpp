@@ -25,7 +25,7 @@
 #include <intrin.h>
 #include "version_exports.h"
 
-static const wchar_t* kVersion = L"1.13";
+static const wchar_t* kVersion = L"1.14";
 static FILE* gLog = nullptr;
 static CRITICAL_SECTION gLogLock;
 static char* gBase = nullptr;
@@ -150,7 +150,10 @@ static bool PatchJump(DWORD rva, const char* expectedHex, void* target, int stol
 
 // ---------------- 1. Mods con ID alto ----------------
 static const int kModInfoSize = 0x30;   // FModInfo: ID (uint64) en +0; el resto queda a cero
+// 1.14: al unirse a un servidor, la lista buena es la que envía el servidor (UPendingNetGame, ver OnServerMods), no el ActiveMods local.
+static uint64_t gServerMods[64]; static int gNumServerMods = 0; static bool gJoining = false;
 static int ReadActiveMods(uint64_t* out, int maxIds) {
+    if (gJoining) { int n = gNumServerMods < maxIds ? gNumServerMods : maxIds; memcpy(out, gServerMods, (size_t)n * 8); return n; }
     wchar_t ini[MAX_PATH]; ExeDir(ini);
     wcscat_s(ini, L"\\..\\..\\Saved\\Config\\"); wcscat_s(ini, A->cfg); wcscat_s(ini, L"\\GameUserSettings.ini");
     wchar_t buf[4096] = { 0 };
@@ -277,7 +280,7 @@ static bool InstallNameFix() {
 typedef void* (*StaticLoadObjectFn)(void* cls, void* outer, const wchar_t* name, const wchar_t* file, uint32_t flags, void* sandbox, bool reconcile);
 static const int kTreeElem = 0x120, kGroupElem = 0xD8, kRankElem = 0x88, kModTree = 0xA0, kGameTree = 0x80;
 struct ModPlus { void* cdo; wchar_t path[300]; long long folder; };
-static ModPlus gPlus[32]; static int gNumPlus = 0; static bool gPlusLoaded = false, gPlusMoved = false;
+static ModPlus gPlus[32]; static int gNumPlus = 0; static bool gPlusMoved = false;
 static uint64_t gTreeTarget = 0; static int gModCatStart = 0, gModCatCount = 0;
 
 static void FindPlusFiles(const wchar_t* dir, const wchar_t* rel, wchar_t found[][MAX_PATH], int& n, int maxN) {
@@ -306,14 +309,15 @@ static void* UObjectClass() {
 // Carga (una vez por sesión) el objeto por defecto del *GameDataPlus* de cada mod activo. Se llama desde LoadGameMods, nunca durante
 // la carga asíncrona del mapa (la 0.6.2 lo hacía en la primera construcción del árbol y el juego se cerraba).
 static void PreloadModPlus() {
-    if (gPlusLoaded) return;
-    gPlusLoaded = true;
+    if (gPlusMoved) return;   // 1.14: hasta que se añadan al árbol se pueden sumar los de otra lista (menú, o servidor al que se une)
     uint64_t active[64]; int na = ReadActiveMods(active, 64);
     wchar_t exe[MAX_PATH]; ExeDir(exe);
     void* objCls = UObjectClass();
     StaticLoadObjectFn load = (StaticLoadObjectFn)(gBase + A->staticLoadObject);
     for (int i = 0; i < na && gNumPlus < 32; ++i) {
         long long folder = (long long)(int32_t)(uint32_t)active[i];
+        bool have = false; for (int k = 0; k < gNumPlus; ++k) if (gPlus[k].folder == folder) have = true;
+        if (have) continue;
         wchar_t dir[MAX_PATH]; swprintf_s(dir, L"%s\\..\\..\\Content\\Mods\\%lld", exe, folder);
         wchar_t found[4][MAX_PATH]; int n = 0; FindPlusFiles(dir, L"", found, n, 4);
         for (int k = 0; k < n && gNumPlus < 32; ++k) {
@@ -523,8 +527,8 @@ static void PatchItemStacks() {
         int* q = cdo ? (int*)(cdo + 0x73C) : nullptr;
         if (!q || !Readable(q, 4)) { Log(L"apilado: %s no se pudo cargar", nm); continue; }
         int want = gPvPActive ? f.wantPvP : f.want;
-        if (want == f.was) Log(L"apilado: %s se queda en %d%s", nm, f.was, gPvPActive ? L" (PURE PvP)" : L"");
-        else if (*q == f.was) { *q = want; Log(L"apilado: %s %d -> %d%s", nm, f.was, want, gPvPActive ? L" (PURE PvP)" : L""); }
+        if (want == *q) Log(L"apilado: %s se queda en %d%s", nm, want, gPvPActive ? L" (PURE PvP)" : L"");
+        else if (*q == f.was || *q == f.want || *q == f.wantPvP) { int b = *q; *q = want; Log(L"apilado: %s %d -> %d%s", nm, b, want, gPvPActive ? L" (PURE PvP)" : L""); }
         else Log(L"apilado: %s tiene %d (se esperaba %d): no se toca", nm, *q, f.was);
     }
 }
@@ -776,11 +780,13 @@ static void PatchPvPStations() {
     }
     if (pickOff < 0) { Log(L"PURE PvP: Hub/Generador: PickupGivesItem no se pudo comprobar con la torre: no se toca"); return; }
     // 2) Bits, comprobados con bSupportsPinLocking (=1 en los dos).
-    int pinB, dropB, lockB; unsigned char pinM, dropM, lockM;
+    int pinB, dropB, lockB, supB = -1; unsigned char pinM, dropM, lockM, supM = 0;
     if (!BoolBit(L"PrimalStructureItemContainer", L"bSupportsPinLocking", pinB, pinM) ||
         !BoolBit(L"PrimalStructureItemContainer", L"bDropInventoryOnDestruction", dropB, dropM) ||
         !BoolBit(L"PrimalStructureItemContainer", L"bIsLocked", lockB, lockM)) { Log(L"PURE PvP: Hub/Generador: bits no encontrados: no se toca"); return; }
     gDropB = dropB; gDropM = dropM;
+    // 1.14: sin bSupportsLocking el menú no ofrece «Lock/Unlock» aunque bIsLocked esté puesto (GetMultiUseEntries del contenedor).
+    if (!BoolBit(L"PrimalStructureItemContainer", L"bSupportsLocking", supB, supM)) { supB = -1; Log(L"PURE PvP: bSupportsLocking no encontrado"); }
     if (char* cpi = FindProp(L"PrimalStructure", L"ConsumesPrimalItem")) gConsumeOff = *(int*)(cpi + gPropOffPos);
     gContainerClass = LoadObj(L"/Script/DNL.PrimalStructureItemContainer");
     gStructClass = LoadObj(L"/Script/DNL.PrimalStructure");
@@ -796,6 +802,7 @@ static void PatchPvPStations() {
         if (old && old != (uint64_t)item) { Log(L"PURE PvP: %s ya da otro objeto al recogerlo: no se toca", st.name); continue; }
         *(uint64_t*)(cdo + pickOff) = (uint64_t)item;
         cdo[dropB] |= dropM; cdo[lockB] |= lockM;
+        if (supB >= 0) { Log(L"PURE PvP: %s: bSupportsLocking +0x%X/%02X era %d, ahora 1", st.name, supB, supM, (cdo[supB] & supM) ? 1 : 0); cdo[supB] |= supM; }
         Log(L"PURE PvP: %s se puede recoger (bolsa con su inventario) y sale cerrado", st.name);
     }
     PvPMoveCannon(L"tras cargar los mods");
@@ -993,11 +1000,12 @@ static bool PatchBytes(DWORD rva, const char* expHex, const void* bytes, size_t 
     return WriteCode(p + at, bytes, n);
 }
 // Puente de 5 bytes: copia de «n» bytes originales con código delante; vuelve a rva+n. Devuelve false si no hay memoria cerca.
-static bool Bridge(DWORD rva, const char* expHex, size_t n, const unsigned char* pre, size_t preN) {
+static bool Bridge(DWORD rva, const char* expHex, size_t n, const unsigned char* pre, size_t preN, const unsigned char* post = nullptr, size_t postN = 0) {
     unsigned char w[32]; int k = HexToBytes(expHex, w); unsigned char* site = (unsigned char*)gBase + rva;
     if (k < (int)n || memcmp(site, w, k) != 0) { Log(L"  bytes inesperados en %X: no se toca", rva); return false; }
     unsigned char* t = AllocNear(site, 64); if (!t || llabs((long long)(t - (site + 5))) > 0x7FFF0000LL) return false;
-    size_t o = 0; memcpy(t, pre, preN); o += preN; memcpy(t + o, site, n); o += n;
+    size_t o = 0; if (preN) memcpy(t, pre, preN); o += preN; memcpy(t + o, site, n); o += n;
+    if (postN) { memcpy(t + o, post, postN); o += postN; }
     t[o] = 0xE9; int32_t back = (int32_t)((site + n) - (t + o + 5)); memcpy(t + o + 1, &back, 4);
     unsigned char j[16]; j[0] = 0xE9; int32_t rel = (int32_t)(t - (site + 5)); memcpy(j + 1, &rel, 4);
     for (size_t i = 5; i < n; ++i) j[i] = 0x90;
@@ -1092,12 +1100,47 @@ static void PatchSpoilClamp() {
 // mazmorras (Air Temple, Lava Cave, Ice Cave, FKD) llevan bOnlyPreventInPvE. La comprobación (juego 0x62EFD0, servidor la misma en
 // 0x693700) solo pasa por «test al,1 (bOnlyPreventInPvE); jne saltar zona» cuando la partida NO es PvE. Con True los dos «je» que llevan
 // a esa prueba (copia del cliente [+0x747] y GameState.bServerPVE) se redirigen a la prueba siguiente: en PvP esas zonas también cuentan.
+// 1.14: el comedero de domar (DAL_FeedingTrough_BP_Tame) sí se puede poner en esas zonas, como en el juego: hace falta para domar a la
+// criatura de Air Temple. Ya no se cambian los saltos: en la lectura de los indicadores de la zona («mov eax,[zona+0x480]», servidor
+// +0x540) se borra bOnlyPreventInPvE solo mientras gZoneStrict = 1, y lo ponen las dos llamadas a la comprobación según la pieza que se
+// coloca (rdi en la primera, r13 en la segunda; igual en el juego y en el servidor).
+static volatile unsigned char gZoneStrict = 0; static volatile LONG gZoneLogs = 0;
+typedef uint64_t (*ZoneFn)(void*, void*, uint64_t);
+static bool IsTamingTrough(char* st) {
+    static void* cls = nullptr; static bool is = false;
+    void* c = (void*)Q(st + 0x10); if (!c) return false;
+    if (c != cls) { wchar_t nm[160] = L""; bool r = ObjName(c, nm, 160) && wcsstr(nm, L"FeedingTrough_BP_Tame"); cls = c; is = r; }
+    return is;
+}
+static uint64_t ZoneCheck(void* world, void* loc, uint64_t b, char* st) {
+    bool strict = gPvPActive;
+    __try { if (strict && st && IsTamingTrough(st)) { strict = false; if (InterlockedIncrement(&gZoneLogs) == 1) Log(L"zonas de no construcción: el comedero de domar se permite en las mazmorras"); } }
+    __except (EXCEPTION_EXECUTE_HANDLER) {}
+    gZoneStrict = strict ? 1 : 0;
+    uint64_t r = ((ZoneFn)(gBase + ((A == &kGame) ? 0x62EFD0 : 0x6936B0)))(world, loc, b);
+    gZoneStrict = 0;
+    return r;
+}
+// Cambia el destino de un «call rel32» por un puente que pone la pieza en r9 (movR9 = 3 bytes) y salta a 'fn'.
+static bool CallWithStructure(DWORD site, DWORD fnRva, const unsigned char movR9[3], void* fn) {
+    unsigned char* c = (unsigned char*)gBase + site;
+    if (c[0] != 0xE8 || c + 5 + *(int32_t*)(c + 1) != (unsigned char*)gBase + fnRva) { Log(L"  llamada inesperada en %X: no se toca", site); return false; }
+    unsigned char* t = AllocNear(c, 32); if (!t || llabs((long long)(t - (c + 5))) > 0x7FFF0000LL) return false;
+    memcpy(t, movR9, 3); t[3] = 0xFF; t[4] = 0x25; *(uint32_t*)(t + 5) = 0; *(uint64_t*)(t + 9) = (uint64_t)fn;
+    int32_t rel = (int32_t)(t - (c + 5));
+    return WriteCode(c + 1, &rel, 4);
+}
 static void PatchPreventionVolumes() {
     if (!PvPBool(L"EnableExtraStructurePreventionVolumes", true)) { Log(L"zonas de no construcción: EnableExtraStructurePreventionVolumes=False (como el juego)"); return; }
-    const bool game = (A == &kGame); const unsigned char r1 = 0x11, r2 = 0x0D;
-    bool a = game ? PatchBytes(0x62F0A2, "4438ab470700007409", &r1, 1, 8) : PatchBytes(0x693782, "4438ab070800007409", &r1, 1, 8);
-    bool b = game ? PatchBytes(0x62F130, "4438adec0400007409", &r2, 1, 8) : PatchBytes(0x693810, "4438adac0500007409", &r2, 1, 8);
-    Log(L"zonas de no construcción: EnableExtraStructurePreventionVolumes=True, zonas de mazmorra activas también en PvP: %s", a && b ? L"sí" : L"NO");
+    const bool game = (A == &kGame); const DWORD fn = game ? 0x62EFD0 : 0x6936B0;
+    unsigned char post[] = { 0x52, 0x48, 0xBA, 0, 0, 0, 0, 0, 0, 0, 0, 0xF6, 0x02, 0x01, 0x5A, 0x74, 0x03, 0x83, 0xE0, 0xFE };
+    // push rdx; mov rdx, &gZoneStrict; test byte [rdx],1; pop rdx; jz +3; and eax, ~1
+    void* fl = (void*)&gZoneStrict; memcpy(post + 3, &fl, 8);
+    const unsigned char r9rdi[3] = { 0x4C, 0x8B, 0xCF }, r9r13[3] = { 0x4D, 0x8B, 0xCD };
+    bool a = Bridge(game ? 0x62F08B : 0x69376B, game ? "8b8180040000a804" : "8b8140050000a804", 6, nullptr, 0, post, sizeof post);
+    bool b = a && CallWithStructure(game ? 0x368FD1 : 0x3CC8F1, fn, r9rdi, (void*)&ZoneCheck);
+    bool c = a && CallWithStructure(game ? 0x36CAAA : 0x3D085F, fn, r9r13, (void*)&ZoneCheck);
+    Log(L"zonas de no construcción: EnableExtraStructurePreventionVolumes=True, zonas de mazmorra activas también en PvP: %s (salvo el comedero de domar)", a && b && c ? L"sí" : L"NO");
 }
 
 static void PatchPvPSettings() {
@@ -1114,7 +1157,10 @@ static void PatchPvPSettings() {
 // ---------------- Gancho de LoadGameMods ----------------
 typedef uint64_t (*LoadModsFn)(void* self, uint64_t mods, uint64_t flag, uint64_t a4);
 static LoadModsFn gOriginal = nullptr;
+static void ApplySessionMods(const wchar_t* why);
 static uint64_t HookLoadMods(void* self, uint64_t a2, uint64_t a3, uint64_t a4) {
+    if (!(a3 & 0xFF)) gJoining = false;   // partida propia o servidor: manda el ActiveMods de este equipo (r8b = 1 solo al unirse)
+    __try { ApplySessionMods(gJoining ? L"servidor" : L"ActiveMods"); } __except (EXCEPTION_EXECUTE_HANDLER) { Log(L"  (error al aplicar los mods de la sesión)"); }
     RawArray mine = { nullptr, 0, 0 }; bool useMine = false;
     __try {
         Log(L"carga de mods");
@@ -1152,6 +1198,44 @@ static bool PatchEmptyListSkip() {
     p[0] = 0x90; p[1] = 0x90;
     VirtualProtect(p, 2, old, &old); FlushInstructionCache(GetCurrentProcess(), p, 2);
     return true;
+}
+
+// 1.14: unirse a un servidor. UEngine::TickWorldTravel (juego 0x17FF0B9...) recibe la lista de mods del servidor en
+// UPendingNetGame+0xE0 (TArray<uint64>, un mensaje por mod con su ID completo), busca sus datos y, si encuentra alguno, llama a
+// LoadGameMods con r8b = 1. Los mods con ID alto no los encuentra: la lista queda vacía, la llamada se salta y el cliente entra sin las
+// recetas ni los datos del mod. Además el cargador solo miraba el ActiveMods del jugador: sin el mod puesto ahí, la recogida, el Heavy
+// Cannon, el candado, la música... no existían en su equipo. Se anota la lista del servidor (0x17FFD5B, rdi = FWorldContext) y se anula
+// el salto (0x17FFE64). Si el servidor no envía ninguna, se usa el ActiveMods local, como antes.
+static void OnServerMods(char* png) {
+    __try {
+        gJoining = false; gNumServerMods = 0;
+        RawArray* a = png && Readable(png + 0xE0, 16) ? (RawArray*)(png + 0xE0) : nullptr;
+        if (a && a->Num > 0 && a->Num <= 64 && Readable(a->Data, (size_t)a->Num * 8)) {
+            for (int i = 0; i < a->Num; ++i) {
+                uint64_t id = ((uint64_t*)a->Data)[i]; if ((id >> 32) == 0xFFFFFFFFull) id &= 0xFFFFFFFFull;
+                gServerMods[gNumServerMods++] = id; Log(L"unión a un servidor: lleva el mod %llu", (unsigned long long)id);
+            }
+            gJoining = true;
+        } else Log(L"unión a un servidor: no envía lista de mods; se usa el ActiveMods de este equipo");
+        ApplySessionMods(gJoining ? L"servidor" : L"ActiveMods");
+    } __except (EXCEPTION_EXECUTE_HANDLER) { Log(L"unión a un servidor: error al leer su lista de mods"); }
+}
+static bool PatchJoin() {
+    if (A != &kGame) return false;
+    unsigned char pre[] = { 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B, 0x8F, 0x90, 0x01, 0, 0, 0x48, 0xB8, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xD0, 0x48, 0x83, 0xC4, 0x20 };
+    void* fn = (void*)&OnServerMods; memcpy(pre + 13, &fn, 8);   // sub rsp,20h; mov rcx,[rdi+190h]; mov rax,fn; call rax; add rsp,20h
+    if (!Bridge(0x17FFD5B, "488b87900100004439b0e8000000", 14, pre, sizeof pre)) return false;
+    const unsigned char nop2[2] = { 0x90, 0x90 };
+    return PatchBytes(0x17FFE64, "7e38", nop2, 2, 0);
+}
+// 1.14: cierre del servidor con los Soul Bind Scrolls. El juego guarda por jugador dos listas de objetos que conserva al morir o viajar
+// entre nodos: 1 = ligados al alma (+0x18, número +0x20), 2 = los demás (+0x28, número +0x30). Al guardar la lista 2 (servidor 0x583A80) la
+// vacía quitando tantos elementos como tiene la lista 1 (copia y pega del juego): si la 2 tiene menos, memmove con tamaño negativo y
+// cierre. Con botín completo la 2 está siempre vacía, así que un solo objeto ligado cerraba el servidor. Se corrige el desplazamiento
+// («mov r8d,[rax+20h]» -> «[rax+30h]»). Es un fallo del juego: se aplica siempre.
+static bool PatchSoulBind() {
+    const unsigned char num2 = 0x30;
+    return PatchBytes((A == &kGame) ? 0x51C2D6 : 0x583B98, "448b4020488d782833d2488bcf", &num2, 1, 3);
 }
 
 // Community Fixes CF-017 (1.2): la piedra de revivir («Bola de Neutra») podía capturar a una mascota mientras el estanque la revive
@@ -1371,9 +1455,25 @@ static wchar_t gSettingsPath[MAX_PATH];   // Saved\DNLModLoader\settings.ini: op
 static volatile LONG gCombatMusic = 0;    // 0 = sin música de combate (por defecto con Community Fixes)
 static bool gPreventAlliances = false;
 
-static bool WriteCode(void* p, const void* bytes, size_t n) {
+// 1.14: las reglas pueden cambiar sin cerrar el juego (otra partida, o un servidor con otros mods). Lo que se escribe mientras gRecord > 0
+// queda apuntado en su grupo (1 = PURE PvP, 2 = guía de tareas) para quitarlo y volver a ponerlo con ToggleGroup.
+struct CodeEdit { unsigned char* p; unsigned char on[16], off[16]; size_t n; int group; };
+static CodeEdit gEdits[64]; static int gNumEdits = 0, gRecord = 0; static bool gGroupOn[3] = { false, true, true };
+static bool RawWrite(void* p, const void* bytes, size_t n) {
     DWORD old; if (!VirtualProtect(p, n, PAGE_EXECUTE_READWRITE, &old)) return false;
     memcpy(p, bytes, n); VirtualProtect(p, n, old, &old); FlushInstructionCache(GetCurrentProcess(), p, n); return true;
+}
+static bool WriteCode(void* p, const void* bytes, size_t n) {
+    if (gRecord && n <= 16 && gNumEdits < 64) {
+        CodeEdit& e = gEdits[gNumEdits++]; e.p = (unsigned char*)p; e.n = n; e.group = gRecord; memcpy(e.off, p, n); memcpy(e.on, bytes, n);
+    }
+    return RawWrite(p, bytes, n);
+}
+static void ToggleGroup(int g, bool on) {
+    if (gGroupOn[g] == on) return;
+    gGroupOn[g] = on; int k = 0;
+    for (int i = 0; i < gNumEdits; ++i) if (gEdits[i].group == g) { RawWrite(gEdits[i].p, on ? gEdits[i].on : gEdits[i].off, gEdits[i].n); ++k; }
+    Log(L"reglas del grupo %d %s (%d cambios)", g, on ? L"puestas otra vez" : L"quitadas", k);
 }
 // Sustituye un «call [rax+disp32]» de 6 bytes por «call puente; nop». El puente salta a 'target' (función C con los mismos argumentos).
 static bool RedirectIndirectCall(DWORD rva, const char* expectedHex, void* target) {
@@ -1701,7 +1801,7 @@ static void TowerGroup(void* tower, void* pc, bool on, float range) {
 }
 static bool HookTowerTmu(void* self, void* pc, int index) {
     __try {
-        if (index == kTowerToggle && pc && *(unsigned char*)((char*)self + A->roleOff) == 3 && !TowerAllowed(pc, self)) return false;
+        if ((gCFActive || gPvPActive) && index == kTowerToggle && pc && *(unsigned char*)((char*)self + A->roleOff) == 3 && !TowerAllowed(pc, self)) return false;
         if (index >= kTowerGroupBase && index < kTowerGroupBase + 6) {
             if (*(unsigned char*)((char*)self + A->roleOff) != 3) return true;   // solo con autoridad (servidor o anfitrión)
             if (pc && TowerAllowed(pc, self)) { int k = index - kTowerGroupBase; TowerGroup(self, pc, k < 3, kTowerRanges[k % 3]); }
@@ -1713,7 +1813,7 @@ static bool HookTowerTmu(void* self, void* pc, int index) {
 static void AddTowerEntries(RawArray* entries);
 static uint64_t HookTowerGmue(void* self, void* pc, RawArray* entries) {
     uint64_t r = gGmueOrig(self, pc, entries);
-    __try { AddTowerEntries(entries); } __except (EXCEPTION_EXECUTE_HANDLER) { Log(L"torres: error al añadir las opciones del menú"); }
+    __try { if (gCFActive || gPvPActive) AddTowerEntries(entries); } __except (EXCEPTION_EXECUTE_HANDLER) { Log(L"torres: error al añadir las opciones del menú"); }
     return r;
 }
 static void AddTowerEntries(RawArray* entries) {
@@ -1759,6 +1859,42 @@ static bool PatchTowerGroups() {
     bool t = PatchVSlot(TA->tmuSlot, TA->tmu, (void*)&HookTowerTmu, (void**)&gTmuOrig);
     bool g = PatchVSlot(TA->gmueSlot, TA->gmue, (void*)&HookTowerGmue, (void**)&gGmueOrig);
     return t && g;
+}
+
+// ---------------- 1.14: PURE PvP — Spell Generator y Magic Ammo Hub solo para su casa ----------------
+// El juego deja que cualquier jugador los encienda o apague (opción 0x258 del contenedor) y cambie el alcance (0x1773 en
+// PrimalStructureContainer_stove, 0x138C en PrimalStructureItemContainerClip): TryMultiUse no comprueba el equipo. Se exige lo mismo que
+// en las torres (misma casa y permiso de rango para activar estructuras); a los demás tampoco se les muestran esas opciones.
+static TmuFn gStTmu[2]; static GmueFn gStGmue[2]; static volatile LONG gStLogs = 0;
+static bool StationOption(int i) { return i == 0x258 || i == 0x1773 || i == 0x138C; }
+static bool StationForeign(void* self, void* pc) { return pc && self && TA && *(int*)((char*)self + A->teamOff) >= 50000 && !TowerAllowed(pc, self); }
+template <int K> static bool HookStationTmu(void* self, void* pc, int index) {
+    __try {
+        if (gPvPActive && StationOption(index) && StationForeign(self, pc)) {
+            if (InterlockedIncrement(&gStLogs) <= 50) Log(L"%s: opción 0x%X rechazada, el jugador no es de la casa", K ? L"Magic Ammo Hub" : L"Spell Generator", index);
+            return false;
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) { Log(L"Hub/Generador: error en TryMultiUse"); }
+    return gStTmu[K](self, pc, index);
+}
+template <int K> static uint64_t HookStationGmue(void* self, void* pc, RawArray* e) {
+    uint64_t r = gStGmue[K](self, pc, e);
+    __try {
+        if (gPvPActive && e && e->Data && e->Num > 0 && StationForeign(self, pc))
+            for (int i = 0; i < e->Num; ) {
+                char* x = e->Data + (size_t)i * 0x40;
+                if (StationOption(*(int*)(x + 0x18))) { memmove(x, x + 0x40, (size_t)(e->Num - i - 1) * 0x40); e->Num--; } else ++i;
+            }
+    } __except (EXCEPTION_EXECUTE_HANDLER) { Log(L"Hub/Generador: error en el menú"); }
+    return r;
+}
+static bool PatchStationUse() {
+    const bool g = (A == &kGame);
+    bool a = PatchVSlot(g ? 0x2E92B48 : 0x2A376D8, g ? 0x39B930 : 0x4009B0, (void*)&HookStationTmu<0>, (void**)&gStTmu[0]);
+    bool b = PatchVSlot(g ? 0x2E92688 : 0x2A37218, g ? 0x39B4C0 : 0x400590, (void*)&HookStationGmue<0>, (void**)&gStGmue[0]);
+    bool c = PatchVSlot(g ? 0x2E99B80 : 0x2A3E820, g ? 0x3BCC60 : 0x4232B0, (void*)&HookStationTmu<1>, (void**)&gStTmu[1]);
+    bool d = PatchVSlot(g ? 0x2E996C0 : 0x2A3E360, g ? 0x3BC8B0 : 0x422FB0, (void*)&HookStationGmue<1>, (void**)&gStGmue[1]);
+    return a && b && c && d;
 }
 
 // ---------------- Diagnóstico (solo con el fichero DNLModLoader.profile junto al ejecutable) ----------------
@@ -2022,6 +2158,43 @@ static void StartSampler() {
     if (HANDLE h = CreateThread(nullptr, 0, SamplerThread, nullptr, 0, nullptr)) CloseHandle(h);
 }
 
+// 1.14: ganchos que dependen de los mods. Cada parte se instala una vez, la primera que hace falta (al arrancar o al cargar una partida
+// o unirse a un servidor con ese mod); después cada gancho mira gCFActive/gPvPActive.
+static void InstallModPatches() {
+    static bool cf = false, pvp = false, towers = false, guide = false;
+    if (gCFActive && !cf) {
+        cf = true;
+        bool tDmg = false, tPerm = false, tCmd = false; PatchTeams(tDmg, tPerm, tCmd);
+        Log(L"Teams: daño entre miembros %s; permisos de estructuras y criaturas %s; mapa de equipos %s",
+            tDmg ? L"enganchado" : L"NO", tPerm ? L"enganchados" : L"NO", tCmd ? L"sí" : L"NO");
+        bool prof = false; bool pe = PatchProcessEvent(prof);
+        Log(L"efectos por golpe limitados %s%s", pe ? L"sí" : L"NO", prof ? L"; diagnóstico de eventos ACTIVADO (DNLModLoader.profile)" : L"");
+    }
+    if ((gCFActive || gPvPActive) && !towers) { towers = true; Log(L"torres por grupos %s", PatchTowerGroups() ? L"enganchadas" : L"NO"); }
+    if ((gCFActive || gPvPActive) && !guide) { guide = true; gRecord = 2; PatchQuestGuide(); gRecord = 0; }
+    ToggleGroup(2, gCFActive || gPvPActive || !guide);
+    if (gPvPActive && !pvp) {
+        pvp = true; gRecord = 1;
+        PatchStructurePickup();
+        PatchHouseMerge();
+        PatchTribeLimit();
+        PatchPlatformFloors();
+        PatchPvPSettings();
+        Log(L"conexión: gancho de daño %s", InstallAdjustDamage() ? L"sí" : L"NO");
+        gRecord = 0;
+        Log(L"Hub y Generador solo para su casa: %s", PatchStationUse() ? L"sí" : L"NO");
+    }
+    ToggleGroup(1, gPvPActive || !pvp);
+}
+static void ApplySessionMods(const wchar_t* why) {
+    uint64_t act[64]; int na = ReadActiveMods(act, 64); bool cf = false, pvp = false;
+    for (int i = 0; i < na; ++i) { if (act[i] == 3846725168ull) cf = true; if (act[i] == 3853879694ull) pvp = true; }
+    if (cf == gCFActive && pvp == gPvPActive) return;
+    Log(L"mods de la sesión (%s): Community Fixes %s, PURE PvP %s", why, cf ? L"sí" : L"no", pvp ? L"sí" : L"no");
+    gCFActive = cf; gPvPActive = pvp; gTradeEnabled = cf; gStacksDone = false;
+    InstallModPatches();
+}
+
 static DWORD WINAPI Worker(LPVOID) {
     wchar_t dir[MAX_PATH]; ExeDir(dir);
     wchar_t saved[MAX_PATH]; swprintf_s(saved, L"%s\\..\\..\\Saved", dir); CreateDirectoryW(saved, nullptr);
@@ -2051,28 +2224,15 @@ static DWORD WINAPI Worker(LPVOID) {
         gCFActive ? L"" : L" (sin efecto: Community Fixes no está activo)");
     swprintf_s(gSettingsPath, L"%s\\settings.ini", logDir); LoadSettings();
     bool alliances = PatchAlliances();
-    bool music = PatchCombatMusic(), guide = PatchQuestGuide(), console = PatchConsole();
+    bool music = PatchCombatMusic(), guide = gCFActive || gPvPActive, console = PatchConsole();
     Log(L"alianzas %s (PreventTribeAlliances=%s); música de combate %s; guía de tareas %s; órdenes del menú %s",
         alliances ? L"enganchadas" : L"NO", gPreventAlliances ? L"True" : L"False",
         !A->combatMusic ? L"(no aplica)" : !music ? L"NO" : !gCFActive ? L"sin cambios" : gCombatMusic ? L"activada por el jugador" : L"desactivada",
         !A->guide[0] ? L"(no aplica)" : guide ? L"oculta" : L"sin cambios", !A->execCmd ? L"(no aplica)" : console ? L"sí" : L"NO");
-    if (gCFActive) {
-        bool tDmg = false, tPerm = false, tCmd = false; PatchTeams(tDmg, tPerm, tCmd);
-        Log(L"Teams: daño entre miembros %s; permisos de estructuras y criaturas %s; mapa de equipos %s",
-            tDmg ? L"enganchado" : L"NO", tPerm ? L"enganchados" : L"NO", tCmd ? L"sí" : L"NO");
-        bool prof = false; bool pe = PatchProcessEvent(prof);
-        Log(L"efectos por golpe limitados %s%s", pe ? L"sí" : L"NO", prof ? L"; diagnóstico de eventos ACTIVADO (DNLModLoader.profile)" : L"");
-    } else Log(L"Teams: sin cambios (Community Fixes no está activo)");
-    if (gCFActive || gPvPActive) Log(L"torres por grupos %s", PatchTowerGroups() ? L"enganchadas" : L"NO");
+    InstallModPatches();
     Log(L"PURE PvP %s", gPvPActive ? L"activo" : L"no activo");
-    if (gPvPActive) {
-        PatchStructurePickup();
-        PatchHouseMerge();
-        PatchTribeLimit();
-        PatchPlatformFloors();
-        PatchPvPSettings();
-        Log(L"conexión: gancho de daño %s", InstallAdjustDamage() ? L"sí" : L"NO");
-    }
+    Log(L"objetos ligados al alma (cierre al morir o viajar): %s", PatchSoulBind() ? L"corregido" : L"NO");
+    if (A == &kGame) Log(L"unión a servidores: lista de mods del servidor %s", PatchJoin() ? L"sí" : L"NO");
     StartSampler();
     return 0;
 }
