@@ -421,6 +421,10 @@ Todo lo de esta sección solo se activa con **PURE PvP** (Workshop `3853879694`,
 
 **Estado:** probado en partida local (el juego hace de servidor). En servidor dedicado está sin probar; las direcciones del servidor se sacaron del mismo patrón de bytes.
 
+## Versión 1.15 (13-dic-2026): Heavy Cannon en la lista del WorkBench con PURE PvP (visto en partida local el 13-dic; servidor dedicado sin probar)
+
+Cada estación crea sus planos desde una lista fija de su plantilla (`DefaultInventoryItems` y `DefaultEngrams`), no desde las recetas. El cargador añade el Heavy Cannon a la del WorkBench (`DAL_StorageBox_AnvilBench`), en juego y servidor, después de cargar los mods. Si la partida no lleva PURE PvP lo quita y devuelve las recetas originales.
+
 ## Versión 1.14 (12-dic-2026): fallos de los probadores de PURE PvP
 
 - **Cierre del servidor con los Soul Bind Scrolls (fallo del juego, se corrige siempre).** Al morir o viajar entre nodos se guardan dos listas por jugador; al guardar la segunda (servidor 0x583A80) el juego la vacía con el número de elementos de la primera. Con botín completo la segunda está vacía y el `memmove` sale con tamaño negativo. Un byte: servidor 0x583B98+3, juego 0x51C2D6+3 (0x20 -> 0x30).

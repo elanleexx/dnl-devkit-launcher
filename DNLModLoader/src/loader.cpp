@@ -25,7 +25,7 @@
 #include <intrin.h>
 #include "version_exports.h"
 
-static const wchar_t* kVersion = L"1.14";
+static const wchar_t* kVersion = L"1.15";
 static FILE* gLog = nullptr;
 static CRITICAL_SECTION gLogLock;
 static char* gBase = nullptr;
@@ -619,39 +619,101 @@ static char* FindObj(const wchar_t* path) {
     if (!ok) return nullptr;
     return (char*)((StaticFindObjectFn)(gBase + rva))(nullptr, nullptr, path, false);
 }
+// 1.15: cambiar la receta no bastaba para que el Heavy Cannon saliera en el WorkBench (pruebas del autor, 12 y 13-dic). Leído en la memoria
+// de la partida (13-dic): cada estación crea sus planos desde una lista fija de su plantilla, DefaultInventoryItems (+0x258), con la marca
+// «es un plano» en DefaultEngrams (+0x2D0, un byte por entrada). La del WorkBench tiene 301 entradas, con el Ship Yard y sin el Heavy Cannon;
+// la del astillero sí lo tiene. El jugador ve los planos de la estación que ya ha aprendido. Se añade el cañón al final de esa lista (juego y
+// servidor: los planos los crea quien manda). Sin PURE PvP se quita y vuelven las recetas originales.
+static char *gYardCls = nullptr, *gAnvilCls = nullptr, *gCastleCls = nullptr, *gCannonCls = nullptr, *gShipCls = nullptr;
+// 1 = ya estaba bien, 2 = cambiada, 0 = no es ninguna de las dos recetas esperadas
+static int SyncRecipe(char* item, bool cannon) {
+    RawArray* arr = (RawArray*)(item + 0x760);
+    if (!Readable(arr, 16) || arr->Num < 1 || arr->Num > 2 || !Readable(arr->Data, (size_t)arr->Num * 8)) return 0;
+    char** d = (char**)arr->Data;
+    if (!cannon) {
+        char* want = gPvPActive && !AirshipsEnabled() ? gYardCls : gAnvilCls;
+        if (arr->Num != 1 || (d[0] != gAnvilCls && d[0] != gYardCls)) return 0;
+        if (d[0] == want) return 1;
+        d[0] = want; return 2;
+    }
+    const bool isOld = arr->Num == 1 && d[0] == gYardCls, isNew = arr->Num == 2 && d[0] == gAnvilCls && d[1] == gCastleCls;
+    if (!isOld && !isNew) return 0;
+    if (gPvPActive == isNew) return 1;
+    if (!gPvPActive) { d[0] = gYardCls; arr->Num = 1; return 2; }
+    void* gmalloc = (void*)Q(gBase + A->gMalloc);
+    ReallocFn realloc_ = gmalloc ? (ReallocFn)(*(void***)gmalloc)[0x20 / 8] : nullptr;
+    char** block = realloc_ ? (char**)realloc_(gmalloc, nullptr, 2 * sizeof(char*), 0) : nullptr;
+    if (!block) return 0;
+    block[0] = gAnvilCls; block[1] = gCastleCls;   // la lista antigua no se libera
+    arr->Data = (decltype(arr->Data))block; arr->Max = 2; arr->Num = 2; return 2;
+}
+// Pone o quita 'cls' al final de la lista de planos de una estación. 0 = la lista no es la esperada, 1 = ya estaba bien, 2 = cambiada
+static int SyncStationList(char* tmpl, char* cls, bool on, int itemsOff, int flagsOff) {
+    RawArray* items = (RawArray*)(tmpl + itemsOff); RawArray* flags = (RawArray*)(tmpl + flagsOff);
+    if (!Readable(items, 16) || !Readable(flags, 16) || items->Num < 50 || items->Num > 2000 || items->Num != flags->Num ||
+        !Readable(items->Data, (size_t)items->Num * 8) || !Readable(flags->Data, flags->Num)) return 0;
+    char** d = (char**)items->Data; const int n = items->Num; int at = -1;
+    for (int i = 0; i < n; ++i) { if (d[i] == cls) at = i; if ((unsigned char)flags->Data[i] > 1) return 0; }
+    if ((at >= 0) == on) return 1;
+    if (!on) { if (at != n - 1) return 0; items->Num = n - 1; flags->Num = n - 1; return 2; }
+    void* gmalloc = (void*)Q(gBase + A->gMalloc);
+    ReallocFn realloc_ = gmalloc ? (ReallocFn)(*(void***)gmalloc)[0x20 / 8] : nullptr;
+    if (!realloc_) return 0;
+    char** nd = (char**)realloc_(gmalloc, nullptr, (size_t)(n + 1) * 8, 0); char* nf = (char*)realloc_(gmalloc, nullptr, (size_t)n + 1, 0);
+    if (!nd || !nf) return 0;
+    memcpy(nd, d, (size_t)n * 8); nd[n] = cls; memcpy(nf, flags->Data, n); nf[n] = 1;   // las listas antiguas no se liberan
+    items->Data = (decltype(items->Data))nd; items->Max = n + 1; items->Num = n + 1;
+    flags->Data = (decltype(flags->Data))nf; flags->Max = n + 1; flags->Num = n + 1;
+    return 2;
+}
+static void SyncWorkBench(const wchar_t* when, bool early) {
+    static int itemsOff = -1, flagsOff = -1;
+    if (itemsOff < 0) {
+        if (early || gPropOffPos < 0) return;   // los desplazamientos se leen una vez, tras LoadGameMods
+        char* a = FindProp(L"PrimalInventoryComponent", L"DefaultInventoryItems"); char* b = FindProp(L"PrimalInventoryComponent", L"DefaultEngrams");
+        int x = a ? *(int*)(a + gPropOffPos) : 0, y = b ? *(int*)(b + gPropOffPos) : 0;
+        if (x < 0x100 || x > 0x800 || y < 0x100 || y > 0x800) { Log(L"WorkBench: no se encontró su lista de planos (%X, %X): no se toca", x, y); return; }
+        itemsOff = x; flagsOff = y;
+    }
+    if (!gCannonCls) return;
+    const wchar_t* path = L"/Game/Mods/DarkAndLight/PrimalEarth/CoreBlueprints/Structure/Arrangement/LiftEQU/DAL_StorageBox_AnvilBench.DAL_StorageBox_AnvilBench_C:PrimalInventoryBP_AnvilBench_C_0";
+    char* tmpl = early ? FindObj(path) : LoadObj(path);
+    if (!tmpl) { Log(L"WorkBench (%s): plantilla %s", when, early ? L"aún sin cargar, se deja para después" : L"NO encontrada"); return; }
+    if (!gAnvilCls || !Readable(tmpl + 0x10, 8) || *(char**)(tmpl + 0x10) != gAnvilCls) { Log(L"WorkBench (%s): la plantilla no es la esperada: no se toca", when); return; }
+    int r = SyncStationList(tmpl, gCannonCls, gPvPActive, itemsOff, flagsOff);
+    if (r == 0) Log(L"WorkBench (%s): su lista de planos no es la esperada: no se toca", when);
+    else if (r == 2) Log(L"WorkBench (%s): Heavy Cannon %s su lista de planos (%d entradas; +0x%X, +0x%X)", when, gPvPActive ? L"añadido a" : L"quitado de",
+        ((RawArray*)(tmpl + itemsOff))->Num, itemsOff, flagsOff);
+}
 static void PvPMoveCannon(const wchar_t* when) {
-    const bool early = wcscmp(when, L"árbol") == 0;
+    const bool early = wcsncmp(when, L"tras", 4) != 0;   // solo tras LoadGameMods se puede cargar; antes, solo buscar
+    if (!gPvPActive && !gCannonDone && !gYardDone) return;   // nunca se cambió nada
     auto Get = [&](const wchar_t* path) { return early ? FindObj(path) : LoadObj(path); };
-    if (!gPvPActive || (gCannonDone && (gYardDone || AirshipsEnabled()))) return;
-    const int off = 0x760;
     char* yard = Get(L"/Game/Mods/DarkAndLight/PrimalEarth/CoreBlueprints/Inventories/PrimalInventoryBP_Shipyard.PrimalInventoryBP_Shipyard_C");
     char* anvil = Get(L"/Game/PrimalEarth/CoreBlueprints/Inventories/PrimalInventoryBP_AnvilBench.PrimalInventoryBP_AnvilBench_C");
     char* castle = Get(L"/Game/Mods/DarkAndLight/PrimalEarth/CoreBlueprints/Inventories/Castle/DAL_PrimalInventoryBP_Human_tj.DAL_PrimalInventoryBP_Human_tj_C");
     if (!yard || !anvil || !castle) { Log(L"PURE PvP (%s): recetas: estaciones aún sin cargar, se deja para después", when); return; }
-    if (!gCannonDone) {
-        char* cdo = Get(L"/Game/Mods/DarkAndLight/object/structure/Tower_Goblin/cannon/DAL_PrimalItemStructure_ShipYard_Cannon.Default__DAL_PrimalItemStructure_ShipYard_Cannon_C");
-        RawArray* arr = cdo ? (RawArray*)(cdo + off) : nullptr;
-        if (!arr && early) Log(L"PURE PvP (%s): Heavy Cannon aún sin cargar, se deja para después", when);
-        else if (!arr || !Readable(arr, 16) || arr->Num != 1 || !Readable(arr->Data, 8) || *(char**)arr->Data != yard) {
-            Log(L"PURE PvP (%s): Heavy Cannon: la receta no es la esperada (solo astillero): no se toca%s", when, early ? L" ahora" : L""); if (!early) gCannonDone = true;
-        } else {
-            void* gmalloc = (void*)Q(gBase + A->gMalloc);
-            ReallocFn realloc_ = gmalloc ? (ReallocFn)(*(void***)gmalloc)[0x20 / 8] : nullptr;
-            char** block = realloc_ ? (char**)realloc_(gmalloc, nullptr, 2 * sizeof(char*), 0) : nullptr;
-            if (block) {
-                block[0] = anvil; block[1] = castle;
-                arr->Data = (char*)block; arr->Num = 2; arr->Max = 2; gCannonDone = true;
-                Log(L"PURE PvP (%s): Heavy Cannon se fabrica en el WorkBench y en la Castle Smithy", when);
-            }
+    gYardCls = yard; gAnvilCls = anvil; gCastleCls = castle;
+    char* cannon = Get(L"/Game/Mods/DarkAndLight/object/structure/Tower_Goblin/cannon/DAL_PrimalItemStructure_ShipYard_Cannon.Default__DAL_PrimalItemStructure_ShipYard_Cannon_C");
+    if (!cannon) Log(L"PURE PvP (%s): Heavy Cannon aún sin cargar, se deja para después", when);
+    else {
+        int r = SyncRecipe(cannon, true);
+        if (!r) Log(L"PURE PvP (%s): Heavy Cannon: la receta no es la esperada: no se toca", when);
+        else {
+            gCannonCls = *(char**)(cannon + 0x10); gCannonDone = gPvPActive;
+            if (r == 2) Log(L"PURE PvP (%s): Heavy Cannon %s", when, gPvPActive ? L"se fabrica en el WorkBench y en la Castle Smithy" : L"vuelve a fabricarse solo en el astillero");
         }
     }
-    if (!gYardDone && !AirshipsEnabled()) {
-        char* sy = Get(L"/Game/Mods/DarkAndLight/PrimalEarth/CoreBlueprints/Structure/ShipYard/DAL_PrimalItemStructure_ShipYard.Default__DAL_PrimalItemStructure_ShipYard_C");
-        RawArray* sa = sy ? (RawArray*)(sy + off) : nullptr;
-        if (!sa && early) Log(L"PURE PvP (%s): astillero aún sin cargar, se deja para después", when);
-        else if ((gYardDone = !early), !sa || !Readable(sa, 16) || sa->Num != 1 || !Readable(sa->Data, 8) || *(char**)sa->Data != anvil)
-            Log(L"PURE PvP (%s): astillero: la receta no es la esperada (WorkBench): no se toca", when);
-        else { *(char**)sa->Data = yard; gYardDone = true; Log(L"PURE PvP (%s): el astillero solo se fabrica dentro de otro astillero", when); }
+    SyncWorkBench(when, early);
+    char* ship = Get(L"/Game/Mods/DarkAndLight/PrimalEarth/CoreBlueprints/Structure/ShipYard/DAL_PrimalItemStructure_ShipYard.Default__DAL_PrimalItemStructure_ShipYard_C");
+    if (!ship) Log(L"PURE PvP (%s): astillero aún sin cargar, se deja para después", when);
+    else {
+        int r = SyncRecipe(ship, false); const bool blocked = gPvPActive && !AirshipsEnabled();
+        if (!r) Log(L"PURE PvP (%s): astillero: la receta no es la esperada: no se toca", when);
+        else {
+            gShipCls = *(char**)(ship + 0x10); gYardDone = blocked;
+            if (r == 2) Log(L"PURE PvP (%s): el astillero %s", when, blocked ? L"solo se fabrica dentro de otro astillero" : L"vuelve a fabricarse en el WorkBench");
+        }
     }
 }
 static void PvPSetting(const wchar_t* key, const wchar_t* def, wchar_t* out, int max) {
@@ -758,6 +820,7 @@ static void PvPReadOffsets() {
         gLoginProtect, gPawnPSOff, gLoginOff);
 }
 static void PatchPvPStations() {
+    if (gPvPStationsDone) PvPMoveCannon(L"tras cargar los mods");   // 1.15: otra partida en la misma sesión
     if (gPvPStationsDone || !gPvPActive) return;
     gPvPStationsDone = true;
     const wchar_t* towerCdo = L"/Game/Mods/DarkAndLight/PrimalEarth/CoreBlueprints/Structure/Arrangement/magicTower/ElementTower/DAL_ElementTower_SmallAuto.Default__DAL_ElementTower_SmallAuto_C";
@@ -2193,6 +2256,7 @@ static void ApplySessionMods(const wchar_t* why) {
     Log(L"mods de la sesión (%s): Community Fixes %s, PURE PvP %s", why, cf ? L"sí" : L"no", pvp ? L"sí" : L"no");
     gCFActive = cf; gPvPActive = pvp; gTradeEnabled = cf; gStacksDone = false;
     InstallModPatches();
+    PvPMoveCannon(L"al cambiar de mods");   // 1.15: antes de que se arme el árbol de esta partida; también devuelve la receta original
 }
 
 static DWORD WINAPI Worker(LPVOID) {
