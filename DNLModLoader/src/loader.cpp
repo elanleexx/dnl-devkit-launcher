@@ -25,7 +25,7 @@
 #include <intrin.h>
 #include "version_exports.h"
 
-static const wchar_t* kVersion = L"1.15";
+static const wchar_t* kVersion = L"1.16";
 static FILE* gLog = nullptr;
 static CRITICAL_SECTION gLogLock;
 static char* gBase = nullptr;
@@ -117,7 +117,7 @@ static void ExeDir(wchar_t* out) { GetModuleFileNameW(nullptr, out, MAX_PATH); i
 // GameUserSettings.ini [ServerSettings]. Devuelve 'def' si no están en ninguno.
 static void PvPSetting(const wchar_t* key, const wchar_t* def, wchar_t* out, int max);
 static int gPawnPSOff = -1, gLoginOff = -1; static double gLoginProtect = 5.0;
-static bool WriteCode(void* p, const void* bytes, size_t n);
+static bool WriteCode(void* p, const void* bytes, size_t n); static bool RawWrite(void* p, const void* bytes, size_t n);
 
 static bool CheckVersion() {
     struct Probe { DWORD rva; const char* hex; };
@@ -737,6 +737,11 @@ static bool PvPBool(const wchar_t* key, bool def) {
 // es PlatformSaddleFloorHeight (ajuste propio; 0 = sin cambio). 1.12.1 anota las alturas en el registro para medir un piso.
 static unsigned char* AllocNear(unsigned char* target, size_t size);
 static bool ObjName(void* obj, wchar_t* out, int max);
+// 1.16: dos pisos en una criatura no los impide bPreventPlatformSaddleMultiFloors (ninguna criatura la lleva puesta y su valor de serie es 0),
+// sino la altura máxima de serie (600; la aeronave 2000). Por eso bAllowPlatformSaddleMultiFloors=True no hacía nada: ahora sube el límite a
+// kMultiFloorHeight. La aeronave queda como en el juego (petición del cliente, 14-dic): PlatformSaddleFloorHeight pasa a 0 por defecto; con 760
+// vuelve a limitarse a un piso.
+static const int kMultiFloorHeight = 2000;
 static int gFloorLimit = 0; static bool gAllowFloors = false; static volatile LONG gFloorLogs = 0;
 // 1.13: OverrideStructurePlatformPrevention (PDF: False). Con False, las torretas y pinchos no se pueden poner sobre una montura con
 // plataforma: en el mismo puente llega en r9 la estructura que se coloca (r13 del juego, comprobado en 0x36E54D / servidor 0x3D24ED,
@@ -753,6 +758,7 @@ static bool IsTurretOrSpike(char* st) {
 }
 static int PlatformHeight(char* dino, float z, int orig, char* st) {
     int lim = orig;
+    if (gPvPActive && gAllowFloors && orig < kMultiFloorHeight) lim = kMultiFloorHeight;
     if (gPvPActive && !gAllowFloors && gFloorLimit > 0 && gFloorLimit < orig) lim = gFloorLimit;
     if (gPvPActive && !gOverridePlatform && IsTurretOrSpike(st)) {
         if (InterlockedIncrement(&gTurretLogs) <= 20) Log(L"plataforma: torreta o pinchos sobre una montura: no se puede (OverrideStructurePlatformPrevention=False)");
@@ -768,11 +774,8 @@ static int PlatformHeight(char* dino, float z, int orig, char* st) {
     return lim;
 }
 static void PatchPlatformFloors() {
-    gAllowFloors = PvPBool(L"bAllowPlatformSaddleMultiFloors", false);
-    gOverridePlatform = PvPBool(L"OverrideStructurePlatformPrevention", false);
-    // 1.12.3: medido en la aeronave (11-dic, 1.12.2): pieza fantasma sobre la cubierta 589, techo del primer piso 664, pared del segundo
+    // 1.16: los ajustes se leen en LoadOwnRules y se aplican en SetRules.  1.12.3: medido en la aeronave (11-dic, 1.12.2): pieza fantasma sobre la cubierta 589, techo del primer piso 664, pared del segundo
     // piso 847, techo del segundo 1047 (alturas respecto a la montura). 760 deja el primer piso con su techo y no el segundo.
-    wchar_t v[32]; PvPSetting(L"PlatformSaddleFloorHeight", L"760", v, 32); gFloorLimit = _wtoi(v);
     const bool game = (A == &kGame);
     unsigned char* site = (unsigned char*)gBase + (game ? 0x36E532 : 0x3D24D2);
     const int off = game ? 0x1AC0 : 0x1B80;
@@ -806,9 +809,7 @@ static void PatchPlatformFloors() {
     unsigned char j5[8] = { 0xE9, 0, 0, 0, 0, 0x0F, 0x1F, 0x00 };
     int32_t rel = (int32_t)(t - (site + 5)); memcpy(j5 + 1, &rel, 4);
     if (!WriteCode(site, j5, 8)) return;
-    Log(L"torretas y pinchos en plataformas: OverrideStructurePlatformPrevention=%s", gOverridePlatform ? L"True (se permiten)" : L"False (no se permiten)");
-    Log(L"pisos en plataformas: bAllowPlatformSaddleMultiFloors=%s; PlatformSaddleFloorHeight=%d (%s)", gAllowFloors ? L"True" : L"False", gFloorLimit,
-        gAllowFloors || gFloorLimit <= 0 ? L"sin cambio; se anotan las alturas" : L"límite de altura activo");
+    Log(L"plataformas: gancho de altura, torretas y pinchos puesto");
 }
 static void PvPReadOffsets() {
     if (gPropOffPos < 0) return;
@@ -923,9 +924,27 @@ static bool IsA(void* obj, void* cls) {
     for (int i = 0; c && i < 64; ++i, c = Q((void*)(c + 0x30))) if ((void*)c == cls) return true;
     return false;
 }
+// 1.16: AlwaysAllowStructurePickup (True = siempre) y StructurePickupTimeAfterPlacement (segundos), con el significado de ARK: con True se
+// puede recoger siempre y el tiempo no cuenta; con False, solo durante esos segundos desde que se colocó. Las piezas que el juego ya deja
+// recoger (PickupGivesItem en su clase: torres, Hub, Generador) no dependen de esto. Edad de la pieza: hora del mundo (GetWorld, entrada
+// +0xF0 de la tabla virtual; TimeSeconds en +0x9F8, igual en juego y servidor) menos OriginalCreationTime; es el mismo reloj (juego 0x3B30DF).
+// En un cliente unido (Role != 3) solo se conoce la hora en que la pieza apareció en su equipo (CreationTime): sirve para el menú, y decide el
+// servidor.
+static bool gAlwaysPickup = true; static double gPickupWindow = 30.0;
+static bool PickupByAge(char* s) {
+    if (gAlwaysPickup) return true;
+    uint64_t cls = Q(s + 0x10), cdo = cls ? Q((char*)cls + 0xF8) : 0;
+    if (cdo && Q((char*)cdo + gPickOff)) return true;
+    const int d = (A == &kGame) ? 0 : 0xC0;
+    char* w = ((char* (*)(void*))(*(void***)s)[0xF0 / 8])(s); if (!w || !Readable(w + 0x9F8, 8)) return false;
+    const bool authority = *(unsigned char*)(s + A->roleOff) == 3;
+    double age = *(double*)(w + 0x9F8) - *(double*)(s + (authority ? 0x238 : 0x230) + d);
+    return age >= 0 && age <= gPickupWindow;
+}
 static void EnsurePickup(char* s) {
     if (!gPvPActive || gPickOff < 0 || gConsumeOff < 0 || !s) return;
     if (*(int*)(s + A->teamOff) < 50000) return;
+    if (!PickupByAge(s)) return;
     if (Q(s + gPickOff)) return;
     uint64_t item = Q(s + gConsumeOff);
     if (item) *(uint64_t*)(s + gPickOff) = item;
@@ -946,12 +965,41 @@ static float HookStructTakeDamage(void* self, float dmg, void* ev, void* inst, v
     return r;
 }
 static volatile LONG gPickLogs = 0;
+// 1.16: la tecla E recogía la pieza al instante. Una pulsación corta usa la primera opción del menú que no lleve la marca 0x20 (juego
+// 0x585CB0); el juego pone «[Hold for Options]» (opción 0xC8, oculta en la rueda) delante de Demolish, pero no delante de Pickup. Se añade la
+// misma entrada delante de Pickup cuando sería la primera, y además la pulsación corta nunca envía la opción 203 (PatchShortPress).
+static const int kHoldIndex = 0xC8;
+static void AddHoldEntry(RawArray* e) {
+    if (!e || !e->Data || e->Num <= 0 || e->Num > 200) return;
+    int at = -1;
+    for (int i = 0; i < e->Num; ++i) {
+        char* x = e->Data + (size_t)i * 0x40;
+        if (*(int*)(x + 0x18) == kPickupIndex) { at = i; break; }
+        if (!(*(int*)(x + 0x20) & 0x20)) return;   // otra opción va antes: la E ya hace otra cosa
+    }
+    if (at < 0) return;
+    void* gmalloc = (void*)Q(gBase + A->gMalloc); if (!gmalloc) return;
+    typedef void* (*ReFn)(void*, void*, size_t, uint32_t); ReFn re = (ReFn)(*(void***)gmalloc)[0x20 / 8];
+    static const wchar_t kHold[] = L"[Hold for Options]"; const int len = (int)(sizeof kHold / 2);
+    wchar_t* txt = (wchar_t*)re(gmalloc, nullptr, sizeof kHold, 0); if (!txt) return;
+    memcpy(txt, kHold, sizeof kHold);
+    if (e->Num + 1 > e->Max) {
+        char* b = (char*)re(gmalloc, e->Data, (size_t)(e->Num + 4) * 0x40, 0); if (!b) return;
+        e->Data = b; e->Max = e->Num + 4;
+    }
+    char* x = e->Data + (size_t)at * 0x40;
+    memmove(x + 0x40, x, (size_t)(e->Num - at) * 0x40); e->Num++;
+    FStr* fs = (FStr*)(x + 8); fs->Data = txt; fs->Num = len; fs->Max = len;
+    *(int*)(x + 0x18) = kHoldIndex; *(int*)(x + 0x1C) = -999; *(int*)(x + 0x20) = (*(int*)(x + 0x20) & ~2) | 1;
+}
 static uint64_t HookStructGmue(void* self, void* pc, void* entries) {
     __try { EnsurePickup((char*)self); } __except (EXCEPTION_EXECUTE_HANDLER) {}
-    return gSGmueOrig(self, pc, entries);
+    uint64_t r = gSGmueOrig(self, pc, entries);
+    __try { if (gPvPActive) AddHoldEntry((RawArray*)entries); } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    return r;
 }
 static bool HookStructPerm(void* self, void* pc) {
-    __try { if (gPvPActive && OnPickupCooldown(self)) return false; } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    __try { if (gPvPActive && (OnPickupCooldown(self) || (gPickOff >= 0 && !PickupByAge((char*)self)))) return false; } __except (EXCEPTION_EXECUTE_HANDLER) {}
     return gSPermOrig(self, pc);
 }
 static bool HookStructTmu(void* self, void* pc, int index) {
@@ -962,12 +1010,28 @@ static bool HookStructTmu(void* self, void* pc, int index) {
                 if (InterlockedIncrement(&gPickLogs) <= 50) Log(L"recogida: bloqueada, la pieza recibió daño (faltan %llu s)", left);
                 return false;
             }
+            if (gPickOff >= 0 && !PickupByAge((char*)self)) {
+                if (InterlockedIncrement(&gPickLogs) <= 50) Log(L"recogida: bloqueada, han pasado más de %.0f s desde que se colocó", gPickupWindow);
+                return false;
+            }
             EnsurePickup((char*)self);
             if (gContainerClass && gDropB >= 0 && IsA(self, gContainerClass)) ((char*)self)[gDropB] |= gDropM;
             if (InterlockedIncrement(&gPickLogs) <= 50) Log(L"recogida: pieza recogida");
         } __except (EXCEPTION_EXECUTE_HANDLER) { Log(L"recogida: error"); }
     }
     return gSTmuOrig(self, pc, index);
+}
+// Las dos llamadas a ServerMultiUse de la pulsación corta de E (juego 0x5861A7 y 0x5862D2; la rueda usa otro camino).
+static bool CallWithStructure(DWORD site, DWORD fnRva, const unsigned char movR9[3], void* fn);
+static uint64_t ShortPress(void* pc, void* obj, int index) {
+    __try { if (gPvPActive && index == kPickupIndex && gStructClass && obj && IsA(obj, gStructClass)) return 0; } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    return ((uint64_t (*)(void*, void*, int))(gBase + 0x7838E0))(pc, obj, index);
+}
+static void PatchShortPress() {
+    if (A != &kGame) return;
+    const unsigned char nop3[3] = { 0x0F, 0x1F, 0x00 };
+    bool a = CallWithStructure(0x5861A7, 0x7838E0, nop3, (void*)&ShortPress), b = CallWithStructure(0x5862D2, 0x7838E0, nop3, (void*)&ShortPress);
+    Log(L"recogida: la tecla E ya no recoge piezas, solo la rueda: %s", a && b ? L"sí" : L"NO");
 }
 static bool PatchStructurePickup() {
     const PickAddrs* P = (A == &kGame) ? &kPickGame : &kPickServer;
@@ -1119,13 +1183,54 @@ static void PatchFastDecay() {
     Log(L"cimientos sueltos: OnlyDecayUnsnappedCoreStructures=True, abandonados a los %.0f s (FastDecayInterval), gancho %s", gFastInterval, ok ? L"sí" : L"NO");
 }
 
-// bDisableStructurePlacementCollision (PDF: False = como el juego). Con True se anula la única lectura de bUsePlacementCollisionCheck
-// (juego 0x3779A2 «test byte [r14+0x678], 4», servidor 0x3DB806 «[r14+0x738]»): el inmediato pasa a 0, como si ninguna pieza lo tuviera.
+// bDisableStructurePlacementCollision (PDF: False = como el juego). Con True se anulan las lecturas de bUsePlacementCollisionCheck.
+// 1.16: en la 1.13 solo se tocaba una (juego 0x3779A2; en el servidor, 0x3DB805, se buscaba un byte más allá y nunca se aplicaba) y el aviso «Is Obstructed» seguía saliendo: lo da otra, en la
+// comprobación general de colocación (juego 0x36C780, servidor 0x3D0536: «test al,4; je»; código -2). Se tocan las dos, y se pueden poner y
+// quitar en caliente (SetCollisionCheck) porque el valor puede llegar del servidor.
+static bool gCollisionSites = false;
 static void PatchPlacementCollision() {
-    if (!PvPBool(L"bDisableStructurePlacementCollision", false)) { Log(L"colisión al colocar: bDisableStructurePlacementCollision=False (como el juego)"); return; }
-    const unsigned char zero = 0;
-    bool ok = (A == &kGame) ? PatchBytes(0x3779A2, "41f6867806000004", &zero, 1, 7) : PatchBytes(0x3DB806, "41f6863807000004", &zero, 1, 7);
-    Log(L"colisión al colocar: bDisableStructurePlacementCollision=True, comprobación %s", ok ? L"quitada" : L"NO cambiada");
+    const bool g = (A == &kGame); unsigned char w[8];
+    HexToBytes(g ? "41f6867806000004" : "41f6863807000004", w);
+    bool a = memcmp(gBase + (g ? 0x3779A2 : 0x3DB805), w, 8) == 0;
+    HexToBytes(g ? "a8040f8455010000" : "a8040f8454010000", w);
+    bool b = memcmp(gBase + (g ? 0x36C780 : 0x3D0536), w, 8) == 0;
+    gCollisionSites = a && b;
+    Log(L"colisión al colocar: sitios %s", gCollisionSites ? L"encontrados" : L"NO encontrados: no se toca");
+}
+static void SetCollisionCheck(bool check) {
+    if (!gCollisionSites) return;
+    const bool g = (A == &kGame); const unsigned char v = check ? 4 : 0;
+    char* p[2] = { gBase + (g ? 0x3779A2 : 0x3DB805) + 7, gBase + (g ? 0x36C780 : 0x3D0536) + 1 };
+    for (char* q : p) if (*(unsigned char*)q != v) RawWrite(q, &v, 1);
+}
+
+// EnemyStructureBuildDistanceMultiplier (petición del cliente, 14-dic; por defecto 2). El juego no deja colocar un cimiento o una puerta a
+// menos de PrimalGameData.EnemyFoundationPreventionRadius (+0x1158; 5000 de serie, 50 m) de un cimiento enemigo («Too close to an enemy
+// Foundation or Gate»). Se multiplica el radio al leerlo en las dos búsquedas de esa regla (la tercera lectura, juego 0x36ECEF, es de las
+// Magicka Bases y no se toca). En PvP el juego solo mira cimientos y puertas; con el multiplicador > 1 también los pilares sin enganchar
+// (en juego 0x36D3D3 la regla se salta para lo demás si GameState.bServerPVE es falso; r13 = pieza).
+static float gEnemyMul = 1.f; static volatile LONG gPillarLogs = 0;
+static bool PillarCounts(char* st) {
+    if (!gPvPActive || gEnemyMul <= 1.f || !st) return false;
+    static void* cls = nullptr; static bool is = false;
+    __try {
+        void* c = (void*)Q(st + 0x10); if (!c) return false;
+        if (c != cls) { wchar_t nm[160] = L""; is = ObjName(c, nm, 160) && wcsstr(nm, L"Pillar"); cls = c; }
+        if (is && InterlockedIncrement(&gPillarLogs) == 1) Log(L"distancia a enemigos: los pilares sueltos también la respetan");
+        return is;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+static void PatchEnemyDistance() {
+    const bool g = (A == &kGame);
+    unsigned char mul[] = { 0x50, 0x48, 0xB8, 0, 0, 0, 0, 0, 0, 0, 0, 0xF3, 0x0F, 0x59, 0x00, 0x58 };   // push rax; mov rax,&gEnemyMul; mulss xmm0,[rax]; pop rax
+    void* f = (void*)&gEnemyMul; memcpy(mul + 3, &f, 8);
+    bool a = Bridge(g ? 0x36D441 : 0x3D13BC, "f30f108158110000", 8, nullptr, 0, mul, sizeof mul);
+    bool b = Bridge(g ? 0x36D5B0 : 0x3D1520, "f30f108058110000", 8, nullptr, 0, mul, sizeof mul);
+    // cmp (original); jne +0x19; mov rcx,r13; sub rsp,20h; mov rax,PillarCounts; call rax; add rsp,20h; test al,al; (je original)
+    unsigned char pil[] = { 0x75, 0x19, 0x49, 0x8B, 0xCD, 0x48, 0x83, 0xEC, 0x20, 0x48, 0xB8, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xD0, 0x48, 0x83, 0xC4, 0x20, 0x84, 0xC0 };
+    void* fn = (void*)&PillarCounts; memcpy(pil + 11, &fn, 8);
+    bool c = Bridge(g ? 0x36D3D3 : 0x3D1316, g ? "4438b0ec0400000f84" : "4438b0ac0500000f84", 7, nullptr, 0, pil, sizeof pil);
+    Log(L"distancia a enemigos: radio %s, pilares %s", a && b ? L"sí" : L"NO", c ? L"sí" : L"NO");
 }
 
 // bForceCanRideFliers (PDF: True = como el juego). Con False, APrimalDinoCharacter::CanRide (juego 0x2663D0, servidor 0x2CBE00) dice
@@ -1167,7 +1272,7 @@ static void PatchSpoilClamp() {
 // criatura de Air Temple. Ya no se cambian los saltos: en la lectura de los indicadores de la zona («mov eax,[zona+0x480]», servidor
 // +0x540) se borra bOnlyPreventInPvE solo mientras gZoneStrict = 1, y lo ponen las dos llamadas a la comprobación según la pieza que se
 // coloca (rdi en la primera, r13 en la segunda; igual en el juego y en el servidor).
-static volatile unsigned char gZoneStrict = 0; static volatile LONG gZoneLogs = 0;
+static volatile unsigned char gZoneStrict = 0; static bool gExtraZones = true; static volatile LONG gZoneLogs = 0;
 typedef uint64_t (*ZoneFn)(void*, void*, uint64_t);
 static bool IsTamingTrough(char* st) {
     static void* cls = nullptr; static bool is = false;
@@ -1176,7 +1281,7 @@ static bool IsTamingTrough(char* st) {
     return is;
 }
 static uint64_t ZoneCheck(void* world, void* loc, uint64_t b, char* st) {
-    bool strict = gPvPActive;
+    bool strict = gPvPActive && gExtraZones;
     __try { if (strict && st && IsTamingTrough(st)) { strict = false; if (InterlockedIncrement(&gZoneLogs) == 1) Log(L"zonas de no construcción: el comedero de domar se permite en las mazmorras"); } }
     __except (EXCEPTION_EXECUTE_HANDLER) {}
     gZoneStrict = strict ? 1 : 0;
@@ -1194,7 +1299,6 @@ static bool CallWithStructure(DWORD site, DWORD fnRva, const unsigned char movR9
     return WriteCode(c + 1, &rel, 4);
 }
 static void PatchPreventionVolumes() {
-    if (!PvPBool(L"EnableExtraStructurePreventionVolumes", true)) { Log(L"zonas de no construcción: EnableExtraStructurePreventionVolumes=False (como el juego)"); return; }
     const bool game = (A == &kGame); const DWORD fn = game ? 0x62EFD0 : 0x6936B0;
     unsigned char post[] = { 0x52, 0x48, 0xBA, 0, 0, 0, 0, 0, 0, 0, 0, 0xF6, 0x02, 0x01, 0x5A, 0x74, 0x03, 0x83, 0xE0, 0xFE };
     // push rdx; mov rdx, &gZoneStrict; test byte [rdx],1; pop rdx; jz +3; and eax, ~1
@@ -1203,7 +1307,7 @@ static void PatchPreventionVolumes() {
     bool a = Bridge(game ? 0x62F08B : 0x69376B, game ? "8b8180040000a804" : "8b8140050000a804", 6, nullptr, 0, post, sizeof post);
     bool b = a && CallWithStructure(game ? 0x368FD1 : 0x3CC8F1, fn, r9rdi, (void*)&ZoneCheck);
     bool c = a && CallWithStructure(game ? 0x36CAAA : 0x3D085F, fn, r9r13, (void*)&ZoneCheck);
-    Log(L"zonas de no construcción: EnableExtraStructurePreventionVolumes=True, zonas de mazmorra activas también en PvP: %s (salvo el comedero de domar)", a && b && c ? L"sí" : L"NO");
+    Log(L"zonas de no construcción: gancho de las zonas de mazmorra %s", a && b && c ? L"sí" : L"NO");
 }
 
 static void PatchPvPSettings() {
@@ -1211,10 +1315,100 @@ static void PatchPvPSettings() {
     PatchDinoDecay();
     PatchFastDecay();
     PatchPlacementCollision();
+    PatchEnemyDistance();
     PatchRideFliers();
     PatchSpoilClamp();
     wchar_t v[32]; PvPSetting(L"bClampHomeServerXP", L"False", v, 32);
     Log(L"bClampHomeServerXP=%s: sin efecto (Dark and Light no tiene clústeres de servidores)", v);
+}
+
+// ---------------- 1.16: reglas del servidor en los equipos de los jugadores ----------------
+// Colocar una pieza lo comprueba primero el equipo del jugador (la pieza fantasma) y luego el servidor. Los dos leían su propio .ini: con un
+// True en el servidor, el equipo del jugador seguía en False y la pieza salía en rojo (prueba del cliente en su servidor, 14-dic). Ahora el
+// servidor envía sus valores a cada jugador y mandan mientras dura la conexión; al volver a una partida propia se recuperan los del .ini.
+// Envío: APlayerController::ClientMessage (función de red del motor), cada vez que el jugador toma control de un personaje
+// (ServerAcknowledgePossession, que también ocurre al entrar). Un jugador sin este cargador solo ve una línea en la consola.
+struct PvPRules { int floors, floorHeight, turrets, noCollision, zones, always, window, airships; float enemy; };
+static PvPRules gOwnRules; static bool gOwnLoaded = false, gServerRules = false;
+static void PvPApplyAirships(int on) {
+    if (gAirships == on) return;
+    gAirships = on; if (gPvPActive) PvPMoveCannon(L"reglas del servidor");   // este texto no empieza por «tras»: solo busca, no carga
+}
+static void SetRules(const PvPRules& r, const wchar_t* why) {
+    gAllowFloors = r.floors != 0; gFloorLimit = r.floorHeight; gOverridePlatform = r.turrets != 0; gExtraZones = r.zones != 0;
+    gAlwaysPickup = r.always != 0; gPickupWindow = r.window; gEnemyMul = gPvPActive ? r.enemy : 1.f;
+    SetCollisionCheck(!(gPvPActive && r.noCollision));
+    PvPApplyAirships(r.airships ? 1 : 0);
+    if (gPvPActive) Log(L"reglas (%s): bAllowPlatformSaddleMultiFloors=%d PlatformSaddleFloorHeight=%d OverrideStructurePlatformPrevention=%d bDisableStructurePlacementCollision=%d "
+        L"EnableExtraStructurePreventionVolumes=%d AlwaysAllowStructurePickup=%d StructurePickupTimeAfterPlacement=%d EnemyStructureBuildDistanceMultiplier=%.2f EnableAirships=%d",
+        why, r.floors, r.floorHeight, r.turrets, r.noCollision, r.zones, r.always, r.window, r.enemy, r.airships);
+}
+static bool CleanRules(PvPRules& r) {   // nada de lo que llegue de fuera se usa sin acotar
+    auto b = [](int& v) { v = v ? 1 : 0; }; b(r.floors); b(r.turrets); b(r.noCollision); b(r.zones); b(r.always); b(r.airships);
+    if (r.floorHeight < 0 || r.floorHeight > 100000) r.floorHeight = 0;
+    if (r.window < 0) r.window = 0; if (r.window > 86400) r.window = 86400;
+    if (!(r.enemy > 0.f)) r.enemy = 1.f; if (r.enemy > 10.f) r.enemy = 10.f;
+    return true;
+}
+static void LoadOwnRules() {
+    if (gOwnLoaded) return;
+    gOwnLoaded = true; PvPRules& r = gOwnRules; wchar_t v[32];
+    r.floors = PvPBool(L"bAllowPlatformSaddleMultiFloors", false);
+    PvPSetting(L"PlatformSaddleFloorHeight", L"0", v, 32); r.floorHeight = _wtoi(v);
+    r.turrets = PvPBool(L"OverrideStructurePlatformPrevention", false);
+    r.noCollision = PvPBool(L"bDisableStructurePlacementCollision", false);
+    r.zones = PvPBool(L"EnableExtraStructurePreventionVolumes", true);
+    r.always = PvPBool(L"AlwaysAllowStructurePickup", true);
+    PvPSetting(L"StructurePickupTimeAfterPlacement", L"30", v, 32); r.window = (int)(_wtof(v) + 0.5);
+    PvPSetting(L"EnemyStructureBuildDistanceMultiplier", L"2.0", v, 32); r.enemy = (float)_wtof(v);
+    r.airships = AirshipsEnabled();
+    CleanRules(r);
+}
+static void UseOwnRules() { LoadOwnRules(); gServerRules = false; SetRules(gOwnRules, L"propias"); }
+static const wchar_t kRulesTag[] = L"DNLPVP1;";
+static int FormatRules(const PvPRules& r, wchar_t* out, int max) {
+    return swprintf_s(out, max, L"%s%d;%d;%d;%d;%d;%d;%d;%d;%d;", kRulesTag, r.floors, r.floorHeight, r.turrets, r.noCollision, r.zones, r.always, r.window,
+        (int)(r.enemy * 100.f + 0.5f), r.airships);
+}
+static bool ParseRules(const wchar_t* t, PvPRules& r) {
+    const size_t n = wcslen(kRulesTag); if (wcsncmp(t, kRulesTag, n) != 0) return false;
+    int e = 0;
+    if (swscanf_s(t + n, L"%d;%d;%d;%d;%d;%d;%d;%d;%d;", &r.floors, &r.floorHeight, &r.turrets, &r.noCollision, &r.zones, &r.always, &r.window, &e, &r.airships) != 9) return false;
+    r.enemy = (float)e / 100.f; return CleanRules(r);
+}
+typedef void (*ExecFn)(char* self, char* stack, void* result);
+static ExecFn gAckOrig = nullptr, gMsgOrig = nullptr; static volatile LONG gRuleSends = 0;
+static void HookAckPossession(char* pc, char* stack, void* result) {   // en quien manda (servidor o partida alojada)
+    gAckOrig(pc, stack, result);
+    __try {
+        if (!gPvPActive || gServerRules || !pc || *(unsigned char*)(pc + A->roleOff) != 3) return;
+        wchar_t t[96]; FStr s; s.Data = t; s.Num = FormatRules(gOwnRules, t, 96) + 1; s.Max = 96;
+        ((void (*)(void*, const FStr*, uint64_t, float))(gBase + ((A == &kGame) ? 0x1B39F00 : 0x19770C0)))(pc, &s, 0, 0.f);
+        if (InterlockedIncrement(&gRuleSends) <= 20) Log(L"reglas enviadas a un jugador: %s", t);
+    } __except (EXCEPTION_EXECUTE_HANDLER) { Log(L"reglas: error al enviarlas"); }
+}
+static void HookClientMessage(char* pc, char* stack, void* result) {   // en el equipo del jugador
+    bool mine = false;
+    __try {
+        // Llamada de red: sin código de Blueprint (+0x20) y con los parámetros en Locals (+0x28); el primero es el texto.
+        if (pc && stack && !*(void**)(stack + 0x20)) {
+            FStr* s = *(FStr**)(stack + 0x28); PvPRules r;
+            if (s && s->Data && s->Num > 8 && s->Num < 96 && s->Data[s->Num - 1] == 0 && wcsncmp(s->Data, L"DNLPVP", 6) == 0) {
+                mine = true;
+                if (*(unsigned char*)(pc + A->roleOff) != 3 && gPvPActive && ParseRules(s->Data, r)) {
+                    static PvPRules last; if (!gServerRules || memcmp(&last, &r, sizeof r) != 0) { gServerRules = true; last = r; SetRules(r, L"del servidor"); }
+                }
+            }
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) { Log(L"reglas: error al leer las del servidor"); }
+    if (!mine) gMsgOrig(pc, stack, result);
+}
+static void PatchRuleSync() {
+    const bool g = (A == &kGame); unsigned char w[24]; int n = HexToBytes("4c8bdc49895b084d894318574883ec4033c0488bf9", w);
+    bool a = memcmp(gBase + (g ? 0x1B39F00 : 0x19770C0), w, n) == 0 &&
+             PatchJump(g ? 0x1F06500 : 0x1D35190, "48895c24104889742418574883ec20488b4220", (void*)&HookAckPossession, 15, (void**)&gAckOrig);
+    bool b = !g || PatchJump(0x1F0CC50, "48895c24185556574883ec30488b4220", (void*)&HookClientMessage, 16, (void**)&gMsgOrig);
+    Log(L"reglas del servidor para los jugadores: envío %s, recepción %s", a ? L"sí" : L"NO", !g ? L"(no aplica)" : b ? L"sí" : L"NO");
 }
 
 // ---------------- Gancho de LoadGameMods ----------------
@@ -1223,7 +1417,7 @@ static LoadModsFn gOriginal = nullptr;
 static void ApplySessionMods(const wchar_t* why);
 static uint64_t HookLoadMods(void* self, uint64_t a2, uint64_t a3, uint64_t a4) {
     if (!(a3 & 0xFF)) gJoining = false;   // partida propia o servidor: manda el ActiveMods de este equipo (r8b = 1 solo al unirse)
-    __try { ApplySessionMods(gJoining ? L"servidor" : L"ActiveMods"); } __except (EXCEPTION_EXECUTE_HANDLER) { Log(L"  (error al aplicar los mods de la sesión)"); }
+    __try { ApplySessionMods(gJoining ? L"servidor" : L"ActiveMods"); if (!gJoining && gServerRules) UseOwnRules(); } __except (EXCEPTION_EXECUTE_HANDLER) { Log(L"  (error al aplicar los mods de la sesión)"); }
     RawArray mine = { nullptr, 0, 0 }; bool useMine = false;
     __try {
         Log(L"carga de mods");
@@ -1281,6 +1475,7 @@ static void OnServerMods(char* png) {
             gJoining = true;
         } else Log(L"unión a un servidor: no envía lista de mods; se usa el ActiveMods de este equipo");
         ApplySessionMods(gJoining ? L"servidor" : L"ActiveMods");
+        if (gServerRules) UseOwnRules();   // 1.16: hasta que este servidor envíe las suyas
     } __except (EXCEPTION_EXECUTE_HANDLER) { Log(L"unión a un servidor: error al leer su lista de mods"); }
 }
 static bool PatchJoin() {
@@ -1521,13 +1716,13 @@ static bool gPreventAlliances = false;
 // 1.14: las reglas pueden cambiar sin cerrar el juego (otra partida, o un servidor con otros mods). Lo que se escribe mientras gRecord > 0
 // queda apuntado en su grupo (1 = PURE PvP, 2 = guía de tareas) para quitarlo y volver a ponerlo con ToggleGroup.
 struct CodeEdit { unsigned char* p; unsigned char on[16], off[16]; size_t n; int group; };
-static CodeEdit gEdits[64]; static int gNumEdits = 0, gRecord = 0; static bool gGroupOn[3] = { false, true, true };
+static CodeEdit gEdits[128]; static int gNumEdits = 0, gRecord = 0; static bool gGroupOn[3] = { false, true, true };
 static bool RawWrite(void* p, const void* bytes, size_t n) {
     DWORD old; if (!VirtualProtect(p, n, PAGE_EXECUTE_READWRITE, &old)) return false;
     memcpy(p, bytes, n); VirtualProtect(p, n, old, &old); FlushInstructionCache(GetCurrentProcess(), p, n); return true;
 }
 static bool WriteCode(void* p, const void* bytes, size_t n) {
-    if (gRecord && n <= 16 && gNumEdits < 64) {
+    if (gRecord && n <= 16 && gNumEdits < 128) {
         CodeEdit& e = gEdits[gNumEdits++]; e.p = (unsigned char*)p; e.n = n; e.group = gRecord; memcpy(e.off, p, n); memcpy(e.on, bytes, n);
     }
     return RawWrite(p, bytes, n);
@@ -2239,15 +2434,18 @@ static void InstallModPatches() {
     if (gPvPActive && !pvp) {
         pvp = true; gRecord = 1;
         PatchStructurePickup();
+        PatchShortPress();
         PatchHouseMerge();
         PatchTribeLimit();
         PatchPlatformFloors();
         PatchPvPSettings();
         Log(L"conexión: gancho de daño %s", InstallAdjustDamage() ? L"sí" : L"NO");
         gRecord = 0;
+        PatchRuleSync();
         Log(L"Hub y Generador solo para su casa: %s", PatchStationUse() ? L"sí" : L"NO");
     }
     ToggleGroup(1, gPvPActive || !pvp);
+    if (pvp) UseOwnRules();   // 1.16: también quita las que se cambian en caliente si PURE PvP ya no está activo
 }
 static void ApplySessionMods(const wchar_t* why) {
     uint64_t act[64]; int na = ReadActiveMods(act, 64); bool cf = false, pvp = false;

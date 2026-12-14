@@ -421,6 +421,15 @@ Todo lo de esta sección solo se activa con **PURE PvP** (Workshop `3853879694`,
 
 **Estado:** probado en partida local (el juego hace de servidor). En servidor dedicado está sin probar; las direcciones del servidor se sacaron del mismo patrón de bytes.
 
+## Versión 1.16 (14-dic-2026): comentarios del servidor de prueba de PURE PvP (en partida local arranca y recoge piezas; lo demás sin confirmar)
+
+- **Reglas del servidor en los jugadores.** Colocar una pieza lo valida antes el PC del jugador, con su propio .ini. El servidor envía ahora sus valores con `ClientMessage` (servidor 0x19770C0, juego 0x1B39F00) al ejecutarse `ServerAcknowledgePossession` (servidor 0x1D35190, juego 0x1F06500); el cliente los lee en el exec de `ClientMessage` (juego 0x1F0CC50), los acota y los usa hasta volver a una partida propia.
+- **Tecla E.** La pulsación corta (juego 0x585CB0) ya no envía la opción 203 (Pickup), y «[Hold for Options]» (0xC8) se pone delante de Pickup.
+- **`AlwaysAllowStructurePickup` (True) y `StructurePickupTimeAfterPlacement` (30).** Como en ARK. La edad es `UWorld::TimeSeconds` (+0x9F8) menos `OriginalCreationTime` (juego +0x238, servidor +0x2F8; la escribe 0x147B0D9).
+- **`bAllowPlatformSaddleMultiFloors=True`** sube la altura máxima a 2000. `PlatformSaddleFloorHeight` es 0 por defecto (la aeronave queda como en el juego).
+- **`bDisableStructurePlacementCollision`** quita también la comprobación que da «Is Obstructed» (juego 0x36C780, servidor 0x3D0536). En el servidor la otra estaba mal situada: es 0x3DB805.
+- **`EnemyStructureBuildDistanceMultiplier` (2.0).** Multiplica `EnemyFoundationPreventionRadius` (5000) en juego 0x36D441 y 0x36D5B0, servidor 0x3D13BC y 0x3D1520; con más de 1, los pilares sueltos también la respetan en PvP (juego 0x36D3D3, servidor 0x3D1316).
+
 ## Versión 1.15 (13-dic-2026): Heavy Cannon en la lista del WorkBench con PURE PvP (visto en partida local el 13-dic; servidor dedicado sin probar)
 
 Cada estación crea sus planos desde una lista fija de su plantilla (`DefaultInventoryItems` y `DefaultEngrams`), no desde las recetas. El cargador añade el Heavy Cannon a la del WorkBench (`DAL_StorageBox_AnvilBench`), en juego y servidor, después de cargar los mods. Si la partida no lleva PURE PvP lo quita y devuelve las recetas originales.
