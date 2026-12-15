@@ -25,7 +25,7 @@
 #include <intrin.h>
 #include "version_exports.h"
 
-static const wchar_t* kVersion = L"1.16";
+static const wchar_t* kVersion = L"1.17";
 static FILE* gLog = nullptr;
 static CRITICAL_SECTION gLogLock;
 static char* gBase = nullptr;
@@ -1272,7 +1272,7 @@ static void PatchSpoilClamp() {
 // criatura de Air Temple. Ya no se cambian los saltos: en la lectura de los indicadores de la zona («mov eax,[zona+0x480]», servidor
 // +0x540) se borra bOnlyPreventInPvE solo mientras gZoneStrict = 1, y lo ponen las dos llamadas a la comprobación según la pieza que se
 // coloca (rdi en la primera, r13 en la segunda; igual en el juego y en el servidor).
-static volatile unsigned char gZoneStrict = 0; static bool gExtraZones = true; static volatile LONG gZoneLogs = 0;
+static volatile unsigned char gZoneStrict = 0; static bool gZoneBridge = false; static bool gExtraZones = true; static volatile LONG gZoneLogs = 0;
 typedef uint64_t (*ZoneFn)(void*, void*, uint64_t);
 static bool IsTamingTrough(char* st) {
     static void* cls = nullptr; static bool is = false;
@@ -1307,9 +1307,96 @@ static void PatchPreventionVolumes() {
     bool a = Bridge(game ? 0x62F08B : 0x69376B, game ? "8b8180040000a804" : "8b8140050000a804", 6, nullptr, 0, post, sizeof post);
     bool b = a && CallWithStructure(game ? 0x368FD1 : 0x3CC8F1, fn, r9rdi, (void*)&ZoneCheck);
     bool c = a && CallWithStructure(game ? 0x36CAAA : 0x3D085F, fn, r9r13, (void*)&ZoneCheck);
+    gZoneBridge = a;
     Log(L"zonas de no construcción: gancho de las zonas de mazmorra %s", a && b && c ? L"sí" : L"NO");
 }
 
+
+// ---------------- 1.17: PURE PvP — Bola de Neutra (DetentionSphere) y torres ----------------
+// Mazmorras (AllowNeutraBolaInDungeons, False por defecto): la bola no captura ni suelta criaturas dentro de las zonas de no construcción de las
+// mazmorras (las que llevan bOnlyPreventInPvE: Air Temple, Lava Cave, Ice Cave, FKD). Se usa la comprobación de zonas del juego dos veces
+// (con y sin esas zonas, ver PatchPreventionVolumes): si solo la estricta lo rechaza, el punto está en una mazmorra.
+//   Captura: AShooterCharacter::SavePetParam (juego 0x4B1810 / servidor 0x51D100) convierte el objetivo en criatura con un Cast (juego 0x4B1962 ->
+//     0x135970 / servidor 0x51D252 -> 0x19AD30); si devolvemos nada, el juego responde con su error 2 y no captura.
+//   Suelta: al impactar el proyectil (juego 0x5E6C60 / servidor 0x64AA80) llama a la función que coloca la criatura guardada en el objeto
+//     (juego 0x5E6E83 -> 0x33FA50 / servidor 0x64ACA3 -> 0x3A4020; rcx objeto, rdx punto del impacto). Si devolvemos false se sigue el camino
+//     del propio juego para «no se pudo soltar»: la criatura sigue dentro de la bola y el jugador recibe el aviso.
+// Torres (TurretsIgnorePetrifiedCreatures, True por defecto): la criatura recién soltada queda petrificada (APrimalCharacter::bIsPetrifaction) e
+//   inmune; la Spell Tower la seguía eligiendo como objetivo y gastaba munición. FindTarget de APrimalStructure_ElementTower pregunta a bIsIgnoreActor
+//   (juego 0x429E45 -> 0x42A460 / servidor 0x494385 -> 0x4949A0) por cada candidato: si está petrificado, se le ignora.
+// Lo deciden el servidor o la partida alojada; los ganchos solo actúan con PURE PvP activo.
+typedef void* (*CastFn)(void*);
+typedef bool (*ReleaseFn)(void*, float*, void*, void*, void*);
+typedef bool (*IgnoreFn)(void*, void*);
+static CastFn gBolaCastOrig = nullptr; static ReleaseFn gBolaReleaseOrig = nullptr; static IgnoreFn gTowerIgnoreOrig = nullptr;
+static bool gBolaDungeons = false, gTowerPetrified = true; static int gPetrB = -1; static unsigned char gPetrM = 0; static volatile LONG gBolaLogs = 0;
+static void* ActorWorld(void* actor) { void** vt = actor ? *(void***)actor : nullptr; return vt ? reinterpret_cast<void* (*)(void*)>(vt[0xF0 / 8])(actor) : nullptr; }
+static bool InDungeon(void* actor, float* loc) {
+    if (!gZoneBridge || !actor || !loc) return false;
+    void* w = ActorWorld(actor); if (!w) return false;
+    ZoneFn zf = (ZoneFn)(gBase + ((A == &kGame) ? 0x62EFD0 : 0x6936B0));
+    gZoneStrict = 1; uint64_t strict = zf(w, loc, 0); gZoneStrict = 0;
+    if (strict & 0xFF) return false;              // ninguna zona lo rechaza
+    return (zf(w, loc, 0) & 0xFF) != 0;           // sin las de mazmorra, sí se permite: es una mazmorra
+}
+static float* ActorLoc(void* actor) {
+    const bool game = (A == &kGame); char* root = (char*)Q((char*)actor + (game ? 0x258 : 0x318));
+    float* l = root ? (float*)(root + (game ? 0x130 : 0x1F0)) : nullptr;
+    return l && Readable(l, 12) ? l : nullptr;
+}
+static void* HookBolaCast(void* target) {
+    void* dino = gBolaCastOrig(target);
+    __try {
+        if (dino && gPvPActive && !gBolaDungeons && InDungeon(dino, ActorLoc(dino))) {
+            if (InterlockedIncrement(&gBolaLogs) <= 20) Log(L"Bola de Neutra: captura rechazada dentro de una mazmorra");
+            return nullptr;
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    return dino;
+}
+static bool HookBolaRelease(void* item, float* loc, void* a3, void* err, void* outLoc) {
+    __try {
+        if (gPvPActive && !gBolaDungeons) {
+            void* owner = reinterpret_cast<void* (*)(void*)>(gBase + A->getOwner)(item);
+            if (InDungeon(owner, loc)) {
+                if (InterlockedIncrement(&gBolaLogs) <= 20) Log(L"Bola de Neutra: suelta rechazada dentro de una mazmorra (la criatura sigue en la bola)");
+                return false;
+            }
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    return gBolaReleaseOrig(item, loc, a3, err, outLoc);
+}
+static bool HookTowerIgnore(void* tower, void* ch) {
+    if (ch && gPvPActive && gTowerPetrified && gPetrB >= 0 && Readable((char*)ch + gPetrB, 1) && (((unsigned char*)ch)[gPetrB] & gPetrM)) return true;
+    return gTowerIgnoreOrig(tower, ch);
+}
+// Cambia el destino de un «call rel32» (comprobando el destino esperado) por 'hook', a través de un salto cercano; devuelve el destino original.
+static bool RedirectCall(DWORD site, DWORD expect, void* hook, void** orig) {
+    unsigned char* c = (unsigned char*)gBase + site;
+    if (c[0] != 0xE8 || c + 5 + *(int32_t*)(c + 1) != (unsigned char*)gBase + expect) { Log(L"  llamada inesperada en %X: no se toca", site); return false; }
+    unsigned char* t = AllocNear(c, 16); if (!t || llabs((long long)(t - (c + 5))) > 0x7FFF0000LL) return false;
+    t[0] = 0xFF; t[1] = 0x25; *(uint32_t*)(t + 2) = 0; *(uint64_t*)(t + 6) = (uint64_t)hook;
+    *orig = gBase + expect;
+    int32_t rel = (int32_t)(t - (c + 5));
+    return WriteCode(c + 1, &rel, 4);
+}
+static void ResolvePetrified() {
+    if (gPetrB >= 0 || gPropOffPos < 0) return;
+    int b = -1; unsigned char m = 0;
+    if (BoolBit(L"PrimalCharacter", L"bIsPetrifaction", b, m) && b > 0 && b < 0x3000) { gPetrB = b; gPetrM = m; Log(L"torres: bIsPetrifaction en +0x%X (máscara 0x%02X)", b, m); }
+    else Log(L"torres: no se encontró bIsPetrifaction; las torres no ignoran a las criaturas petrificadas");
+}
+static void PatchBola() {
+    const bool game = (A == &kGame);
+    gBolaDungeons = PvPBool(L"AllowNeutraBolaInDungeons", false);
+    gTowerPetrified = PvPBool(L"TurretsIgnorePetrifiedCreatures", true);
+    bool c = RedirectCall(game ? 0x4B1962 : 0x51D252, game ? 0x135970 : 0x19AD30, (void*)&HookBolaCast, (void**)&gBolaCastOrig);
+    bool r = RedirectCall(game ? 0x5E6E83 : 0x64ACA3, game ? 0x33FA50 : 0x3A4020, (void*)&HookBolaRelease, (void**)&gBolaReleaseOrig);
+    bool t = RedirectCall(game ? 0x429E45 : 0x494385, game ? 0x42A460 : 0x4949A0, (void*)&HookTowerIgnore, (void**)&gTowerIgnoreOrig);
+    Log(L"Bola de Neutra: captura %s, suelta %s (AllowNeutraBolaInDungeons=%s%s); torres e inmunes %s (TurretsIgnorePetrifiedCreatures=%s)",
+        c ? L"enganchada" : L"NO", r ? L"enganchada" : L"NO", gBolaDungeons ? L"True" : L"False", gZoneBridge ? L"" : L", SIN zonas: no se bloquea",
+        t ? L"enganchadas" : L"NO", gTowerPetrified ? L"True" : L"False");
+}
 static void PatchPvPSettings() {
     PatchPreventionVolumes();
     PatchDinoDecay();
@@ -1414,6 +1501,33 @@ static void PatchRuleSync() {
 // ---------------- Gancho de LoadGameMods ----------------
 typedef uint64_t (*LoadModsFn)(void* self, uint64_t mods, uint64_t flag, uint64_t a4);
 static LoadModsFn gOriginal = nullptr;
+
+// ---------------- 1.17: PURE PvP — runa de forma de búho (AllowOwlShapeshift) ----------------
+// Opción de servidor pedida por los administradores de PURE PvP para quitar la forma de búho. La runa (DAL_ShardItemConsumable_Rune_Shapeshift_Owl) no tiene código
+// propio: al usarla, UPrimalItem da al personaje BuffToGiveOwnerCharacter (Buff_Shapeshift_Owl, que lo convierte) y gasta la runa
+// (bConsumeItemOnUse). Con AllowOwlShapeshift=False se dejan los dos vacíos en el objeto por defecto: la runa se sigue fabricando, comprando y
+// teniendo (la misión «Incarnation and Shapeshift» avanza al fabricarla o comprarla), pero usarla no convierte ni la gasta. Lo decide quien manda
+// (servidor o partida alojada). Con True, o sin PURE PvP, se reponen los valores originales.
+static char* gOwlCdo = nullptr; static void* gOwlBuff = nullptr; static int gOwlBuffOff = -1, gOwlConsB = -1; static unsigned char gOwlConsM = 0; static bool gOwlOff = false;
+static void PatchOwlRune() {
+    if (!gOwlCdo) {
+        if (!gPvPActive || gPropOffPos < 0) return;
+        char* cdo = LoadObj(L"/Game/TheShard/CoreBlueprints/Item/Consumable/DAL_ShardItemConsumable_Rune_Shapeshift_Owl.Default__DAL_ShardItemConsumable_Rune_Shapeshift_Owl_C");
+        char* buff = LoadObj(L"/Game/TheShard/CoreBlueprints/Buffs/Buff_Shapeshift_Owl.Buff_Shapeshift_Owl_C");
+        char* bp = FindProp(L"PrimalItem", L"BuffToGiveOwnerCharacter"); int cb = -1; unsigned char cm = 0;
+        if (!cdo || !buff || !bp || !BoolBit(L"PrimalItem", L"bConsumeItemOnUse", cb, cm)) { Log(L"runa del búho: no se encontró (runa %p, buff %p)", cdo, buff); return; }
+        int off = *(int*)(bp + gPropOffPos);
+        if (off <= 0 || off > 0x2000 || !Readable(cdo + off, 8) || *(void**)(cdo + off) != buff || !(cdo[cb] & cm)) {
+            Log(L"runa del búho: valores inesperados (+0x%X), no se toca", off); return; }
+        gOwlCdo = cdo; gOwlBuff = buff; gOwlBuffOff = off; gOwlConsB = cb; gOwlConsM = cm;
+    }
+    bool off = gPvPActive && !PvPBool(L"AllowOwlShapeshift", true);
+    if (off == gOwlOff) { if (off) Log(L"runa del búho: sigue desactivada"); return; }
+    *(void**)(gOwlCdo + gOwlBuffOff) = off ? nullptr : gOwlBuff;
+    if (off) gOwlCdo[gOwlConsB] &= ~gOwlConsM; else gOwlCdo[gOwlConsB] |= gOwlConsM;
+    gOwlOff = off;
+    Log(L"runa del búho: %s (AllowOwlShapeshift=%s)", off ? L"DESACTIVADA, se fabrica y se compra pero no convierte" : L"como en el juego", off ? L"False" : L"True");
+}
 static void ApplySessionMods(const wchar_t* why);
 static uint64_t HookLoadMods(void* self, uint64_t a2, uint64_t a3, uint64_t a4) {
     if (!(a3 & 0xFF)) gJoining = false;   // partida propia o servidor: manda el ActiveMods de este equipo (r8b = 1 solo al unirse)
@@ -1434,6 +1548,8 @@ static uint64_t HookLoadMods(void* self, uint64_t a2, uint64_t a3, uint64_t a4) 
     __try { PatchItemStacks(); } __except (EXCEPTION_EXECUTE_HANDLER) { Log(L"  (error al cambiar el apilado de objetos)"); }
     __try { PatchTowerLights(); } __except (EXCEPTION_EXECUTE_HANDLER) { Log(L"  (error al quitar las luces de las torres)"); }
     __try { PatchPvPStations(); } __except (EXCEPTION_EXECUTE_HANDLER) { Log(L"  (error en el Hub y el Generador de PURE PvP)"); }
+    __try { PatchOwlRune(); } __except (EXCEPTION_EXECUTE_HANDLER) { Log(L"  (error en la runa del búho)"); }
+    __try { ResolvePetrified(); } __except (EXCEPTION_EXECUTE_HANDLER) {}
     return r;
 }
 static bool InstallLoadModsHook() {
@@ -2439,6 +2555,7 @@ static void InstallModPatches() {
         PatchTribeLimit();
         PatchPlatformFloors();
         PatchPvPSettings();
+        PatchBola();
         Log(L"conexión: gancho de daño %s", InstallAdjustDamage() ? L"sí" : L"NO");
         gRecord = 0;
         PatchRuleSync();

@@ -421,6 +421,13 @@ Todo lo de esta sección solo se activa con **PURE PvP** (Workshop `3853879694`,
 
 **Estado:** probado en partida local (el juego hace de servidor). En servidor dedicado está sin probar; las direcciones del servidor se sacaron del mismo patrón de bytes.
 
+## Versión 1.17 (15-dic-2026): runa del búho y Bola de Neutra con PURE PvP (comprobada sin jugar; sin probar en juego)
+
+- **`AllowOwlShapeshift` (True).** Con False, la runa del búho (`DAL_ShardItemConsumable_Rune_Shapeshift_Owl`) se sigue fabricando y comprando, pero al usarla no da `Buff_Shapeshift_Owl` ni se gasta: se dejan vacíos `BuffToGiveOwnerCharacter` y `bConsumeItemOnUse` en su objeto por defecto (desplazamientos por reflexión, comprobados con su valor).
+- **`AllowNeutraBolaInDungeons` (False).** La Bola de Neutra (`DetentionSphere`) no captura ni suelta dentro de las zonas de no construcción de las mazmorras (las de `bOnlyPreventInPvE`). Captura: el Cast de `SavePetParam` (juego 0x4B1962, servidor 0x51D252) devuelve nada y el juego da su error 2. Suelta: la colocación de la criatura al impactar (juego 0x5E6E83 -> 0x33FA50, servidor 0x64ACA3 -> 0x3A4020) devuelve false y el juego sigue su camino de «no se pudo soltar». Mazmorra = la comprobación de zonas rechaza con esas zonas y acepta sin ellas.
+- **`TurretsIgnorePetrifiedCreatures` (True).** `FindTarget` de la Spell Tower pregunta a `bIsIgnoreActor` (juego 0x429E45 -> 0x42A460, servidor 0x494385 -> 0x4949A0): una criatura con `bIsPetrifaction` (por reflexión) se ignora.
+- La captura en el estanque de revivir sigue bloqueada desde la 1.2.
+
 ## Versión 1.16 (14-dic-2026): comentarios del servidor de prueba de PURE PvP (en partida local arranca y recoge piezas; lo demás sin confirmar)
 
 - **Reglas del servidor en los jugadores.** Colocar una pieza lo valida antes el PC del jugador, con su propio .ini. El servidor envía ahora sus valores con `ClientMessage` (servidor 0x19770C0, juego 0x1B39F00) al ejecutarse `ServerAcknowledgePossession` (servidor 0x1D35190, juego 0x1F06500); el cliente los lee en el exec de `ClientMessage` (juego 0x1F0CC50), los acota y los usa hasta volver a una partida propia.
