@@ -25,7 +25,7 @@
 #include <intrin.h>
 #include "version_exports.h"
 
-static const wchar_t* kVersion = L"1.17";
+static const wchar_t* kVersion = L"1.18";
 static FILE* gLog = nullptr;
 static CRITICAL_SECTION gLogLock;
 static char* gBase = nullptr;
@@ -716,13 +716,22 @@ static void PvPMoveCannon(const wchar_t* when) {
         }
     }
 }
-static void PvPSetting(const wchar_t* key, const wchar_t* def, wchar_t* out, int max) {
+static void PvPSettingRaw(const wchar_t* key, const wchar_t* def, wchar_t* out, int max) {
     wchar_t dir[MAX_PATH]; ExeDir(dir);
     wchar_t ini[MAX_PATH]; swprintf_s(ini, L"%s\\..\\..\\Saved\\Config\\%s\\Game.ini", dir, A->cfg);
     GetPrivateProfileStringW(L"/script/dnl.shootergamemode", key, L"\x1", out, max, ini);
     if (out[0] != 1) return;
     swprintf_s(ini, L"%s\\..\\..\\Saved\\Config\\%s\\GameUserSettings.ini", dir, A->cfg);
     GetPrivateProfileStringW(L"ServerSettings", key, def, out, max, ini);
+}
+// 1.18: el probador escribió PvPDinoDecay y DisableStructurePlacementCollision sin la «b» y el ajuste no hacía nada. Ahora se acepta la
+// clave tal cual y, si no está, la otra forma (con o sin la «b» inicial).
+static void PvPSetting(const wchar_t* key, const wchar_t* def, wchar_t* out, int max) {
+    PvPSettingRaw(key, L"\x2", out, max);
+    if (out[0] != 2) return;
+    wchar_t alt[128];
+    if (key[0] == L'b' && iswupper(key[1])) wcscpy_s(alt, key + 1); else swprintf_s(alt, L"b%s", key);
+    PvPSettingRaw(alt, def, out, max);
 }
 static bool PvPBool(const wchar_t* key, bool def) {
     wchar_t v[16]; PvPSetting(key, def ? L"True" : L"False", v, 16);
@@ -1508,25 +1517,103 @@ static LoadModsFn gOriginal = nullptr;
 // (bConsumeItemOnUse). Con AllowOwlShapeshift=False se dejan los dos vacíos en el objeto por defecto: la runa se sigue fabricando, comprando y
 // teniendo (la misión «Incarnation and Shapeshift» avanza al fabricarla o comprarla), pero usarla no convierte ni la gasta. Lo decide quien manda
 // (servidor o partida alojada). Con True, o sin PURE PvP, se reponen los valores originales.
-static char* gOwlCdo = nullptr; static void* gOwlBuff = nullptr; static int gOwlBuffOff = -1, gOwlConsB = -1; static unsigned char gOwlConsM = 0; static bool gOwlOff = false;
+// 1.18: lo mismo para las otras dos runas de forma de TheShard (las pidió el probador como «Sandworm» y «Slaugh»): gusano y Lantern Priest.
+struct RuneFix { const wchar_t* key; const wchar_t* name; const wchar_t* cdo; const wchar_t* buff; char* c; void* b; int bo, cb; unsigned char cm; bool off, bad; };
+static RuneFix gRunes[3] = {
+    { L"AllowOwlShapeshift", L"búho", L"/Game/TheShard/CoreBlueprints/Item/Consumable/DAL_ShardItemConsumable_Rune_Shapeshift_Owl.Default__DAL_ShardItemConsumable_Rune_Shapeshift_Owl_C",
+      L"/Game/TheShard/CoreBlueprints/Buffs/Buff_Shapeshift_Owl.Buff_Shapeshift_Owl_C" },
+    { L"AllowSandwormShapeshift", L"gusano (Sandworm)", L"/Game/TheShard/CoreBlueprints/Item/Consumable/DAL_ShardItemConsumable_Rune_Shapeshift_Worm.Default__DAL_ShardItemConsumable_Rune_Shapeshift_Worm_C",
+      L"/Game/TheShard/CoreBlueprints/Buffs/Buff_Shapeshift_Worm.Buff_Shapeshift_Worm_C" },
+    { L"AllowSlaughShapeshift", L"Lantern Priest (Slaugh)", L"/Game/TheShard/CoreBlueprints/Item/Consumable/DAL_ShardItemConsumable_Rune_Shapeshift_LanternPriest.Default__DAL_ShardItemConsumable_Rune_Shapeshift_LanternPriest_C",
+      L"/Game/TheShard/CoreBlueprints/Buffs/Buff_Shapeshift_Lanternpriest.Buff_Shapeshift_Lanternpriest_C" },
+};
 static void PatchOwlRune() {
-    if (!gOwlCdo) {
-        if (!gPvPActive || gPropOffPos < 0) return;
-        char* cdo = LoadObj(L"/Game/TheShard/CoreBlueprints/Item/Consumable/DAL_ShardItemConsumable_Rune_Shapeshift_Owl.Default__DAL_ShardItemConsumable_Rune_Shapeshift_Owl_C");
-        char* buff = LoadObj(L"/Game/TheShard/CoreBlueprints/Buffs/Buff_Shapeshift_Owl.Buff_Shapeshift_Owl_C");
-        char* bp = FindProp(L"PrimalItem", L"BuffToGiveOwnerCharacter"); int cb = -1; unsigned char cm = 0;
-        if (!cdo || !buff || !bp || !BoolBit(L"PrimalItem", L"bConsumeItemOnUse", cb, cm)) { Log(L"runa del búho: no se encontró (runa %p, buff %p)", cdo, buff); return; }
-        int off = *(int*)(bp + gPropOffPos);
-        if (off <= 0 || off > 0x2000 || !Readable(cdo + off, 8) || *(void**)(cdo + off) != buff || !(cdo[cb] & cm)) {
-            Log(L"runa del búho: valores inesperados (+0x%X), no se toca", off); return; }
-        gOwlCdo = cdo; gOwlBuff = buff; gOwlBuffOff = off; gOwlConsB = cb; gOwlConsM = cm;
+    for (RuneFix& r : gRunes) {
+        if (r.bad) continue;
+        if (!r.c) {
+            if (!gPvPActive || gPropOffPos < 0) continue;
+            char* cdo = LoadObj(r.cdo); char* buff = LoadObj(r.buff);
+            char* bp = FindProp(L"PrimalItem", L"BuffToGiveOwnerCharacter"); int cb = -1; unsigned char cm = 0;
+            if (!cdo || !buff || !bp || !BoolBit(L"PrimalItem", L"bConsumeItemOnUse", cb, cm)) { Log(L"runa %s: no se encontró (runa %p, buff %p)", r.name, cdo, buff); r.bad = true; continue; }
+            int off = *(int*)(bp + gPropOffPos);
+            if (off <= 0 || off > 0x2000 || !Readable(cdo + off, 8) || *(void**)(cdo + off) != buff || !(cdo[cb] & cm)) {
+                Log(L"runa %s: valores inesperados (+0x%X), no se toca", r.name, off); r.bad = true; continue; }
+            r.c = cdo; r.b = buff; r.bo = off; r.cb = cb; r.cm = cm;
+        }
+        bool off = gPvPActive && !PvPBool(r.key, true);
+        if (off == r.off) { if (off) Log(L"runa %s: sigue desactivada", r.name); continue; }
+        *(void**)(r.c + r.bo) = off ? nullptr : r.b;
+        if (off) r.c[r.cb] &= ~r.cm; else r.c[r.cb] |= r.cm;
+        r.off = off;
+        Log(L"runa %s: %s (%s=%s)", r.name, off ? L"DESACTIVADA, se fabrica y se compra pero no convierte" : L"como en el juego", r.key, off ? L"False" : L"True");
     }
-    bool off = gPvPActive && !PvPBool(L"AllowOwlShapeshift", true);
-    if (off == gOwlOff) { if (off) Log(L"runa del búho: sigue desactivada"); return; }
-    *(void**)(gOwlCdo + gOwlBuffOff) = off ? nullptr : gOwlBuff;
-    if (off) gOwlCdo[gOwlConsB] &= ~gOwlConsM; else gOwlCdo[gOwlConsB] |= gOwlConsM;
-    gOwlOff = off;
-    Log(L"runa del búho: %s (AllowOwlShapeshift=%s)", off ? L"DESACTIVADA, se fabrica y se compra pero no convierte" : L"como en el juego", off ? L"False" : L"True");
+}
+// 1.18 (PURE PvP): una Spell Tower no se puede colocar encima de otra (el probador las apilaba). APrimalStructure::PreventPlacingOnFloorClasses
+// del objeto por defecto de las dos torres pasa a [DAL_ElementTower, DAL_ElementTower_SmallAuto] (estaba vacío). Lista nueva con GMalloc; sin
+// PURE PvP se vuelve a dejar vacía (el bloque no se libera).
+static const wchar_t* kTowerCls[2] = { L"/Game/Mods/DarkAndLight/PrimalEarth/CoreBlueprints/Structure/Arrangement/magicTower/ElementTower/DAL_ElementTower.DAL_ElementTower_C",
+    L"/Game/Mods/DarkAndLight/PrimalEarth/CoreBlueprints/Structure/Arrangement/magicTower/ElementTower/DAL_ElementTower_SmallAuto.DAL_ElementTower_SmallAuto_C" };
+static const wchar_t* kTowerDef[2] = { L"/Game/Mods/DarkAndLight/PrimalEarth/CoreBlueprints/Structure/Arrangement/magicTower/ElementTower/DAL_ElementTower.Default__DAL_ElementTower_C",
+    L"/Game/Mods/DarkAndLight/PrimalEarth/CoreBlueprints/Structure/Arrangement/magicTower/ElementTower/DAL_ElementTower_SmallAuto.Default__DAL_ElementTower_SmallAuto_C" };
+static char* gStackBlock = nullptr; static bool gStackOn = false, gStackBad = false; static RawArray* gStackArr[2] = {};
+static void PatchTowerStacking() {
+    if (gStackBad || gPvPActive == gStackOn) return;
+    if (!gStackArr[0]) {
+        if (!gPvPActive || gPropOffPos < 0) return;
+        char* pr = FindProp(L"PrimalStructure", L"PreventPlacingOnFloorClasses"); int off = pr ? *(int*)(pr + gPropOffPos) : -1;
+        char* cls[2] = { LoadObj(kTowerCls[0]), LoadObj(kTowerCls[1]) }; char* cdo[2] = { LoadObj(kTowerDef[0]), LoadObj(kTowerDef[1]) };
+        void* gmalloc = (void*)Q(gBase + A->gMalloc); ReallocFn realloc_ = gmalloc ? (ReallocFn)(*(void***)gmalloc)[0x20 / 8] : nullptr;
+        bool ok = off > 0 && off < 0x2000 && cls[0] && cls[1] && cdo[0] && cdo[1] && realloc_;
+        for (int k = 0; ok && k < 2; ++k) { RawArray* a = (RawArray*)(cdo[k] + off); ok = Readable(a, 16) && a->Num == 0; gStackArr[k] = a; }
+        if (ok) { gStackBlock = (char*)realloc_(gmalloc, nullptr, 16, 0); ok = gStackBlock != nullptr; }
+        if (!ok) { Log(L"torres: no se pudo impedir apilarlas (+0x%X)", off); gStackBad = true; gStackArr[0] = nullptr; return; }
+        ((char**)gStackBlock)[0] = cls[0]; ((char**)gStackBlock)[1] = cls[1];
+    }
+    for (RawArray* a : gStackArr) {
+        if (gPvPActive) { a->Data = gStackBlock; a->Num = 2; a->Max = 2; } else { a->Data = nullptr; a->Num = 0; a->Max = 0; }
+    }
+    gStackOn = gPvPActive;
+    Log(L"torres: %s", gStackOn ? L"no se pueden colocar encima de otra torre (PURE PvP)" : L"se pueden apilar como en el juego");
+}
+// 1.18 (PURE PvP, petición del probador): fabricación más rápida en forjas (Forge y Finery) y trituradoras (Mortar and Pestle normal y de
+// nivel alto). UPrimalInventoryComponent::CraftingItemSpeed se multiplica por StationCraftingSpeedMultiplier (2.0 por defecto; 1.0 = como el
+// juego) en el objeto por defecto de su inventario y en la plantilla del inventario de la estructura (MyInventoryComponent), de la que salen
+// las piezas que se colocan o se cargan. Sin PURE PvP se reponen los valores originales.
+struct CraftFix { const wchar_t* inv; const wchar_t* st; float* p[2]; float orig[2]; };
+static CraftFix gCraft[4] = {
+    { L"/Game/Mods/DarkAndLight/PrimalEarth/CoreBlueprints/Inventories/DAL_PrimalInventoryBP_Forge.Default__DAL_PrimalInventoryBP_Forge_C",
+      L"/Game/Mods/DarkAndLight/PrimalEarth/CoreBlueprints/Structure/Arrangement/LiftEQU/DAL_Forge_BP.Default__DAL_Forge_BP_C" },
+    { L"/Game/Mods/DarkAndLight/PrimalEarth/CoreBlueprints/Inventories/DAL_PrimalInventoryBP_Finery.Default__DAL_PrimalInventoryBP_Finery_C",
+      L"/Game/Mods/DarkAndLight/PrimalEarth/CoreBlueprints/Structure/Arrangement/LiftEQU/DAL_Finery_BP.Default__DAL_Finery_BP_C" },
+    { L"/Game/Mods/DarkAndLight/PrimalEarth/CoreBlueprints/Inventories/DAL_PrimalInventoryBP_MortarAndPestle.Default__DAL_PrimalInventoryBP_MortarAndPestle_C",
+      L"/Game/Mods/DarkAndLight/PrimalEarth/CoreBlueprints/Structure/Arrangement/LiftEQU/DAL_MortarAndPestle_BP.Default__DAL_MortarAndPestle_BP_C" },
+    { L"/Game/Mods/DarkAndLight/PrimalEarth/CoreBlueprints/Inventories/DAL_PrimalInventoryBP_HighLevel_MortarAndPestle.Default__DAL_PrimalInventoryBP_HighLevel_MortarAndPestle_C",
+      L"/Game/Mods/DarkAndLight/PrimalEarth/CoreBlueprints/Structure/Arrangement/LiftEQU/DAL_Structure_HighLevel_MortarAndPestle.Default__DAL_Structure_HighLevel_MortarAndPestle_C" },
+};
+static bool gCraftInit = false; static float gCraftMul = 1.f;
+static void PatchCraftSpeed() {
+    if (!gCraftInit) {
+        if (!gPvPActive || gPropOffPos < 0) return;
+        gCraftInit = true;
+        char* ps = FindProp(L"PrimalInventoryComponent", L"CraftingItemSpeed"); char* pi = FindProp(L"PrimalStructureItemContainer", L"MyInventoryComponent");
+        int so = ps ? *(int*)(ps + gPropOffPos) : -1, io = pi ? *(int*)(pi + gPropOffPos) : -1;
+        if (so <= 0 || so > 0x2000 || io <= 0 || io > 0x2000) { Log(L"fabricación: propiedades no encontradas (+0x%X, +0x%X)", so, io); return; }
+        for (CraftFix& f : gCraft) {
+            char* inv = LoadObj(f.inv); char* st = LoadObj(f.st); char* tpl = (st && Readable(st + io, 8)) ? (char*)Q(st + io) : nullptr;
+            char* objs[2] = { inv, tpl };
+            for (int k = 0; k < 2; ++k) {
+                float* v = (objs[k] && Readable(objs[k] + so, 4)) ? (float*)(objs[k] + so) : nullptr;
+                if (v && *v > 0.01f && *v < 100.f) { f.p[k] = v; f.orig[k] = *v; }
+            }
+            Log(L"fabricación: %s -> inventario %s, plantilla %s", wcsrchr(f.st, L'.') + 1, f.p[0] ? L"sí" : L"NO", f.p[1] ? L"sí" : L"NO");
+        }
+    }
+    float mul = 1.f;
+    if (gPvPActive) { wchar_t v[32]; PvPSetting(L"StationCraftingSpeedMultiplier", L"2.0", v, 32); mul = (float)_wtof(v); if (mul < 0.1f || mul > 20.f) mul = 2.f; }
+    if (mul == gCraftMul) return;
+    for (CraftFix& f : gCraft) for (int k = 0; k < 2; ++k) if (f.p[k]) *f.p[k] = f.orig[k] * mul;
+    gCraftMul = mul;
+    Log(L"fabricación en forjas y trituradoras: x%.2f%s", mul, gPvPActive ? L" (StationCraftingSpeedMultiplier)" : L" (como el juego)");
 }
 static void ApplySessionMods(const wchar_t* why);
 static uint64_t HookLoadMods(void* self, uint64_t a2, uint64_t a3, uint64_t a4) {
@@ -1548,7 +1635,9 @@ static uint64_t HookLoadMods(void* self, uint64_t a2, uint64_t a3, uint64_t a4) 
     __try { PatchItemStacks(); } __except (EXCEPTION_EXECUTE_HANDLER) { Log(L"  (error al cambiar el apilado de objetos)"); }
     __try { PatchTowerLights(); } __except (EXCEPTION_EXECUTE_HANDLER) { Log(L"  (error al quitar las luces de las torres)"); }
     __try { PatchPvPStations(); } __except (EXCEPTION_EXECUTE_HANDLER) { Log(L"  (error en el Hub y el Generador de PURE PvP)"); }
-    __try { PatchOwlRune(); } __except (EXCEPTION_EXECUTE_HANDLER) { Log(L"  (error en la runa del búho)"); }
+    __try { PatchOwlRune(); } __except (EXCEPTION_EXECUTE_HANDLER) { Log(L"  (error en las runas de forma)"); }
+    __try { PatchTowerStacking(); } __except (EXCEPTION_EXECUTE_HANDLER) { Log(L"  (error al impedir apilar torres)"); }
+    __try { PatchCraftSpeed(); } __except (EXCEPTION_EXECUTE_HANDLER) { Log(L"  (error en la velocidad de fabricación)"); }
     __try { ResolvePetrified(); } __except (EXCEPTION_EXECUTE_HANDLER) {}
     return r;
 }
@@ -1651,15 +1740,37 @@ static bool PatchReviveCapture() {
 // con la lista actual) y se devuelve «ningún objeto»; si no, se salta a FindItemOfTemplate sin cambiar nada. Solo con Community Fixes
 // (3846725168) entre los mods activos.
 typedef void (*TradeRefreshFn)(void* comp);
+// 1.18: PURE PvP quiere las tiendas del juego (lo que tienen y cómo se reponen). Con PURE PvP el aviso de CF (r9b = 1) se ignora: CF ya no
+// rehace las tiendas en cada arranque. Lo que CF dejó en un servidor que ya lo usaba se arregla UNA vez: PvP_TraderReset_BP avisa a 1 s
+// (antes de que CF_TraderFix_BP cambie las listas, a los 5 s) con r9b = 0 y la tienda se rehace con la lista del mapa. Que ya se hizo se
+// guarda en Saved\PurePvP_VanillaShops.txt; si luego CF rehace las tiendas sin PURE PvP, ese fichero se borra.
 static void* gTradeDone[1024]; static int gTradeDoneN = 0; static bool gTradeEnabled = false;
 static bool ArraySane(const char* a) { if (!Readable(a, 16)) return false; int n = *(const int*)(a + 8), m = *(const int*)(a + 12); return n >= 0 && n <= 4096 && m >= n; }
-static void TradeSignal(void* comp) {
+static int gTradeVanilla = -1;   // con PURE PvP: -1 sin decidir, 1 esta sesión devuelve las tiendas al juego, 0 ya estaban
+static void TradeMarker(wchar_t* out) { wchar_t dir[MAX_PATH]; ExeDir(dir); swprintf_s(out, MAX_PATH, L"%s\\..\\..\\Saved\\PurePvP_VanillaShops.txt", dir); }
+static void TradeSignal(void* comp, int kind) {
     if (!gTradeEnabled || !comp) return;
+    if (gPvPActive) {
+        if (kind != 0) return;
+        if (gTradeVanilla < 0 || gTradeVanilla == 2) {
+            wchar_t m[MAX_PATH]; TradeMarker(m);
+            gTradeVanilla = GetFileAttributesW(m) == INVALID_FILE_ATTRIBUTES ? 1 : 0;
+            if (gTradeVanilla) {
+                HANDLE h = CreateFileW(m, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+                if (h != INVALID_HANDLE_VALUE) { const char t[] = "PURE PvP: the vendors were reset to the game's own lists. Delete this file to reset them again.\r\n"; DWORD w; WriteFile(h, t, sizeof t - 1, &w, nullptr); CloseHandle(h); }
+            }
+            Log(gTradeVanilla ? L"tiendas: PURE PvP las devuelve una vez a las listas del juego (%s)" : L"tiendas: ya son las del juego (%s existe), no se tocan", m);
+        }
+        if (!gTradeVanilla) return;
+    } else {
+        if (kind != 1 || !gCFActive) return;
+        if (gTradeVanilla != 2) { wchar_t m[MAX_PATH]; TradeMarker(m); if (DeleteFileW(m)) Log(L"tiendas: Community Fixes las rehace; se borra %s", m); gTradeVanilla = 2; }
+    }
     const char* c = (const char*)comp + A->tradeLists;
     if (!ArraySane(c) || !ArraySane(c + 0x10) || !ArraySane(c + 0x20)) { Log(L"aviso de tienda sobre algo que no parece una tienda: no se toca"); return; }
     for (int i = 0; i < gTradeDoneN; ++i) if (gTradeDone[i] == comp) return;
     if (gTradeDoneN < 1024) gTradeDone[gTradeDoneN++] = comp;
-    __try { reinterpret_cast<TradeRefreshFn>(gBase + A->tradeRefresh)(comp); Log(L"tienda rehecha con su lista nueva (%d en esta sesión)", gTradeDoneN); }
+    __try { reinterpret_cast<TradeRefreshFn>(gBase + A->tradeRefresh)(comp); Log(gPvPActive ? L"tienda devuelta a la lista del juego (PURE PvP; %d en esta sesión)" : L"tienda rehecha con su lista nueva (%d en esta sesión)", gTradeDoneN); }
     __except (EXCEPTION_EXECUTE_HANDLER) { Log(L"  (error al rehacer una tienda)"); }
 }
 static unsigned char* AllocNear(unsigned char* target, size_t size) {   // para que un call rel32 desde el ejecutable llegue (±2 GB)
@@ -1679,26 +1790,25 @@ static bool PatchTradeSignal() {
     if (!t || llabs((long long)(t - (call + 5))) > 0x7FFF0000LL) { Log(L"tiendas: sin memoria cerca del ejecutable"); return false; }
     const unsigned char code[] = {
         0x48, 0x85, 0xD2,                   // test rdx, rdx            (plantilla vacía)
-        0x75, 0x1D,                         // jnz original
+        0x75, 0x1B,                         // jnz original
         0x41, 0x80, 0xF8, 0x01,             // cmp r8b, 1
-        0x75, 0x17,                         // jne original
-        0x41, 0x80, 0xF9, 0x01,             // cmp r9b, 1
-        0x75, 0x11,                         // jne original
+        0x75, 0x15,                         // jne original
+        0x41, 0x0F, 0xB6, 0xD1,             // movzx edx, r9b           (1 = aviso de CF, 0 = de PURE PvP)
         0x48, 0x83, 0xEC, 0x28,             // sub rsp, 28h
-        0xFF, 0x15, 0x15, 0, 0, 0,          // call [rip+15h] -> TradeSignal(rcx)
+        0xFF, 0x15, 0x15, 0, 0, 0,          // call [rip+15h] -> TradeSignal(rcx, edx)
         0x48, 0x83, 0xC4, 0x28,             // add rsp, 28h
         0x31, 0xC0,                         // xor eax, eax             (ningún objeto)
         0xC3,                               // ret
         0xFF, 0x25, 0, 0, 0, 0 };           // original: jmp [rip+0] -> FindItemOfTemplate
     memcpy(t, code, sizeof code); int n = sizeof code;
     *(uint64_t*)(t + n) = (uint64_t)(gBase + A->tradeFind); n += 8;    // destino del jmp
-    if (n != 48) { Log(L"tiendas: puente mal formado"); return false; }
-    *(uint64_t*)(t + n) = (uint64_t)&TradeSignal; n += 8;               // puntero del call: rip tras el call (t+27) + 0x15 = t+48
+    if (n != 46) { Log(L"tiendas: puente mal formado"); return false; }
+    *(uint64_t*)(t + n) = (uint64_t)&TradeSignal; n += 8;               // puntero del call: rip tras el call (t+25) + 0x15 = t+46
     DWORD old; if (!VirtualProtect(call, 5, PAGE_EXECUTE_READWRITE, &old)) return false;
     *(int32_t*)(call + 1) = (int32_t)(t - (call + 5));
     VirtualProtect(call, 5, old, &old); FlushInstructionCache(GetCurrentProcess(), call, 5);
     uint64_t act[64]; int na = ReadActiveMods(act, 64);
-    for (int i = 0; i < na; ++i) if (act[i] == 3846725168ull) gTradeEnabled = true;
+    for (int i = 0; i < na; ++i) if (act[i] == 3846725168ull || act[i] == 3853879694ull) gTradeEnabled = true;
     return true;
 }
 
@@ -2114,14 +2224,23 @@ static bool PatchTeams(bool& dmg, bool& perms, bool& srvCmd) {
 // Lo que se añade (solo con Community Fixes activo): seis opciones junto al interruptor («Turn ON/OFF towers within 30/60/100 m»)
 // que encienden o apagan las torres del mismo equipo a esa distancia en las que el jugador tiene permiso (rango de la tribu: activar
 // estructuras), usando el propio interruptor de cada torre. Además el interruptor individual comprueba ese permiso en el servidor.
-struct TowerAddrs { DWORD gmueSlot, gmue, tmuSlot, tmu, allow, psOff, actBitOff, rootOff, locOff; };
-static const TowerAddrs kTowerGame   = { 0x2EB2A60, 0x4207D0, 0x2EB2F20, 0x4216C0, 0x5D5300, 0x460, 0x1164, 0x258, 0x130 };
-static const TowerAddrs kTowerServer = { 0x2A57520, 0x48B080, 0x2A579E0, 0x48BDC0, 0x639250, 0x520, 0x1224, 0x318, 0x1F0 };
+// 1.18 (PURE PvP): ServerRequestApplyIndex(this, const int&) — aplica la combinación de elementos de la tabla +0xA18/+0xAD8 (el tipo de daño)
+//   si CanApplyIndex(this, const int&) lo permite (las estufas de esos elementos encendidas y al alcance de ESA torre); TowerApplyedCombIndex
+//   (la combinación aplicada) en +0x9F8 / +0xAB8. Localizadas con el DevKit (UE4Editor-DNL.dll exporta los nombres) por su código.
+struct TowerAddrs { DWORD gmueSlot, gmue, tmuSlot, tmu, allow, psOff, actBitOff, rootOff, locOff, applyIdx, canApply, appliedOff; };
+static const TowerAddrs kTowerGame   = { 0x2EB2A60, 0x4207D0, 0x2EB2F20, 0x4216C0, 0x5D5300, 0x460, 0x1164, 0x258, 0x130, 0x42D690, 0x42D960, 0x9F8 };
+static const TowerAddrs kTowerServer = { 0x2A57520, 0x48B080, 0x2A579E0, 0x48BDC0, 0x639250, 0x520, 0x1224, 0x318, 0x1F0, 0x497C80, 0x497EE0, 0xAB8 };
 static const TowerAddrs* TA = nullptr;
 static const int kTowerToggle = 0x1775, kTowerGroupBase = 0xCF30;   // 0xCF30..32 = encender 30/60/100 m; 0xCF33..35 = apagar
 static const float kTowerRanges[3] = { 3000.f, 6000.f, 10000.f };
 static const wchar_t* kTowerLabels[6] = { L"Turn ON towers within 30 m", L"Turn ON towers within 60 m", L"Turn ON towers within 100 m",
                                           L"Turn OFF towers within 30 m", L"Turn OFF towers within 60 m", L"Turn OFF towers within 100 m" };
+// 1.18 (PURE PvP, petición del probador): en vez de 30/60/100 m, una sola distancia de 50 m (0xCF36 encender, 0xCF37 apagar) y
+// «Copy this damage type to towers within 50 m» (0xCF38): pone la combinación de esta torre a las torres de la casa a 50 m en las que
+// el jugador tiene permiso, solo en las que puedan usarla (sus estufas de esos elementos encendidas), como si se eligiera en cada una.
+static const int kTowerPvPBase = 0xCF36; static const float kTowerPvPRange = 5000.f;
+static const wchar_t* kTowerPvPLabels[3] = { L"Turn ON towers within 50 m", L"Turn OFF towers within 50 m", L"Copy this damage type to towers within 50 m" };
+typedef void (*ApplyIdxFn)(void* tower, const int* idx); typedef bool (*CanApplyFn)(void* tower, const int* idx);
 typedef uint64_t (*GmueFn)(void* self, void* pc, RawArray* entries);
 typedef bool (*TmuFn)(void* self, void* pc, int index);
 typedef bool (*AllowFn)(void* ps, int perm, void* onObject);
@@ -2173,9 +2292,38 @@ static void TowerGroup(void* tower, void* pc, bool on, float range) {
     }
     Log(L"torres: %s a %.0f m: %d torres, %d cambiadas, %d sin permiso", on ? L"encender" : L"apagar", range / 100.f, seen, changed, denied);
 }
+static void TowerCopyType(void* tower, void* pc, float range) {
+    int idx = *(int*)((char*)tower + TA->appliedOff); if (idx <= 0) { Log(L"torres: esta torre no tiene tipo de daño elegido"); return; }
+    float c[3]; if (!TowerLoc(tower, c)) return;
+    RawArray* acts = LevelActors(tower); if (!acts) return;
+    uint64_t vt = Q(tower); int team = *(int*)((char*)tower + A->teamOff);
+    int seen = 0, changed = 0, same = 0, noStove = 0, denied = 0;
+    for (int i = 0; i < acts->Num; ++i) {
+        char* a = ((char**)acts->Data)[i];
+        if (!a || a == (char*)tower || Q(a) != vt || *(int*)(a + A->teamOff) != team) continue;
+        if (*(uint32_t*)(a + 8) & 0x20000000) continue;
+        float p[3]; if (!TowerLoc(a, p)) continue;
+        float dx = p[0] - c[0], dy = p[1] - c[1], dz = p[2] - c[2];
+        if (dx * dx + dy * dy + dz * dz > range * range) continue;
+        ++seen;
+        if (!TowerAllowed(pc, a)) { ++denied; continue; }
+        if (*(int*)(a + TA->appliedOff) == idx) { ++same; continue; }
+        if (!((CanApplyFn)(gBase + TA->canApply))(a, &idx)) { ++noStove; continue; }
+        ((ApplyIdxFn)(gBase + TA->applyIdx))(a, &idx); ++changed;
+    }
+    Log(L"torres: copiar tipo de daño %d a %.0f m: %d torres, %d cambiadas, %d ya iguales, %d sin estufas, %d sin permiso", idx, range / 100.f, seen, changed, same, noStove, denied);
+}
 static bool HookTowerTmu(void* self, void* pc, int index) {
     __try {
         if ((gCFActive || gPvPActive) && index == kTowerToggle && pc && *(unsigned char*)((char*)self + A->roleOff) == 3 && !TowerAllowed(pc, self)) return false;
+        if (gPvPActive && index >= kTowerPvPBase && index < kTowerPvPBase + 3) {
+            if (*(unsigned char*)((char*)self + A->roleOff) != 3) return true;
+            if (pc && TowerAllowed(pc, self)) {
+                int k = index - kTowerPvPBase;
+                if (k < 2) TowerGroup(self, pc, k == 0, kTowerPvPRange); else TowerCopyType(self, pc, kTowerPvPRange);
+            }
+            return true;
+        }
         if (index >= kTowerGroupBase && index < kTowerGroupBase + 6) {
             if (*(unsigned char*)((char*)self + A->roleOff) != 3) return true;   // solo con autoridad (servidor o anfitrión)
             if (pc && TowerAllowed(pc, self)) { int k = index - kTowerGroupBase; TowerGroup(self, pc, k < 3, kTowerRanges[k % 3]); }
@@ -2184,36 +2332,39 @@ static bool HookTowerTmu(void* self, void* pc, int index) {
     } __except (EXCEPTION_EXECUTE_HANDLER) { Log(L"torres: error en TryMultiUse"); return false; }
     return gTmuOrig(self, pc, index);
 }
-static void AddTowerEntries(RawArray* entries);
+static void AddTowerEntries(void* self, RawArray* entries);
 static uint64_t HookTowerGmue(void* self, void* pc, RawArray* entries) {
     uint64_t r = gGmueOrig(self, pc, entries);
-    __try { if (gCFActive || gPvPActive) AddTowerEntries(entries); } __except (EXCEPTION_EXECUTE_HANDLER) { Log(L"torres: error al añadir las opciones del menú"); }
+    __try { if (gCFActive || gPvPActive) AddTowerEntries(self, entries); } __except (EXCEPTION_EXECUTE_HANDLER) { Log(L"torres: error al añadir las opciones del menú"); }
     return r;
 }
-static void AddTowerEntries(RawArray* entries) {
+static void AddTowerEntries(void* self, RawArray* entries) {
     {
+        // con PURE PvP: 50 m y copiar el tipo de daño (solo si esta torre tiene uno); sin él, las seis de Community Fixes
+        const wchar_t* const* labels = gPvPActive ? kTowerPvPLabels : kTowerLabels;
+        int count = gPvPActive ? ((*(int*)((char*)self + TA->appliedOff) > 0) ? 3 : 2) : 6, base = gPvPActive ? kTowerPvPBase : kTowerGroupBase;
         if (!entries || entries->Num <= 0) return;
         int src = -1;
         for (int i = 0; i < entries->Num; ++i) if (*(int*)(entries->Data + i * 0x40 + 0x18) == kTowerToggle) { src = i; break; }
         if (src < 0) return;
         void* gmalloc = (void*)Q(gBase + A->gMalloc); if (!gmalloc) return;
         ReallocFn realloc_ = (ReallocFn)(*(void***)gmalloc)[0x20 / 8];
-        int need = entries->Num + 6;
+        int need = entries->Num + count;
         if (need > entries->Max) {
             char* block = (char*)realloc_(gmalloc, entries->Data, (size_t)need * 0x40, 0);
             if (!block) return;
             entries->Data = block; entries->Max = need;
         }
-        for (int k = 0; k < 6; ++k) {
+        for (int k = 0; k < count; ++k) {
             char* e = entries->Data + (size_t)entries->Num * 0x40;
             memcpy(e, entries->Data + (size_t)src * 0x40, 0x40);
             memset(e + 0x28, 0, 0x10);
-            int len = (int)wcslen(kTowerLabels[k]) + 1;
+            int len = (int)wcslen(labels[k]) + 1;
             wchar_t* s = (wchar_t*)realloc_(gmalloc, nullptr, (size_t)len * 2, 0);
             if (!s) return;
-            memcpy(s, kTowerLabels[k], (size_t)len * 2);
+            memcpy(s, labels[k], (size_t)len * 2);
             FStr* fs = (FStr*)(e + 8); fs->Data = s; fs->Num = len; fs->Max = len;
-            *(int*)(e + 0x18) = kTowerGroupBase + k;
+            *(int*)(e + 0x18) = base + k;
             entries->Num++;
         }
     }
@@ -2569,7 +2720,7 @@ static void ApplySessionMods(const wchar_t* why) {
     for (int i = 0; i < na; ++i) { if (act[i] == 3846725168ull) cf = true; if (act[i] == 3853879694ull) pvp = true; }
     if (cf == gCFActive && pvp == gPvPActive) return;
     Log(L"mods de la sesión (%s): Community Fixes %s, PURE PvP %s", why, cf ? L"sí" : L"no", pvp ? L"sí" : L"no");
-    gCFActive = cf; gPvPActive = pvp; gTradeEnabled = cf; gStacksDone = false;
+    gCFActive = cf; gPvPActive = pvp; gTradeEnabled = cf || pvp; gStacksDone = false;
     InstallModPatches();
     PvPMoveCannon(L"al cambiar de mods");   // 1.15: antes de que se arme el árbol de esta partida; también devuelve la receta original
 }

@@ -421,6 +421,14 @@ Todo lo de esta sección solo se activa con **PURE PvP** (Workshop `3853879694`,
 
 **Estado:** probado en partida local (el juego hace de servidor). En servidor dedicado está sin probar; las direcciones del servidor se sacaron del mismo patrón de bytes.
 
+## Versión 1.18 (17-dic-2026): informe del probador de PURE PvP (comprobada sin jugar; sin probar en juego)
+
+- **Claves del ini con o sin «b».** `PvPSetting` busca la clave tal cual y, si no está en ninguno de los dos ficheros, la otra forma (`bPvPDinoDecay` / `PvPDinoDecay`).
+- **`AllowSandwormShapeshift` y `AllowSlaughShapeshift` (True).** Las runas de forma `Rune_Shapeshift_Worm` y `Rune_Shapeshift_LanternPriest` funcionan como la del búho: con False se fabrican y se compran, pero no dan su buff ni se gastan.
+- **Vendedores del juego con PURE PvP.** El aviso de Community Fixes para rehacer tiendas (`BPGetItemOfTemplate(nada, true, true)`) se ignora. El de PURE PvP (`PvP_TraderReset_BP`, `(nada, true, false)`, a 1 s) rehace una vez cada tienda con la lista del mapa; `Saved\PurePvP_VanillaShops.txt` marca que ya se hizo y Community Fixes sin PURE PvP lo borra.
+- **Spell Towers.** No se pueden colocar sobre otra torre (`PreventPlacingOnFloorClasses` del objeto por defecto de `DAL_ElementTower` y `_SmallAuto`). El menú lleva un solo rango de 50 m (0xCF36/0xCF37) y «Copy this damage type to towers within 50 m» (0xCF38), que aplica el índice de esta torre a las de la casa con `CanApplyIndex` y `ServerRequestApplyIndex_Implementation` del juego (juego 0x42D960 / 0x42D690, servidor 0x497EE0 / 0x497C80; índice aplicado +0x9F8 / +0xAB8).
+- **`StationCraftingSpeedMultiplier` (2.0).** `CraftingItemSpeed` de los inventarios de Forge, Finery y Mortar and Pestle (normal y de nivel alto), en su objeto por defecto y en la plantilla `MyInventoryComponent` de la estructura.
+
 ## Versión 1.17 (15-dic-2026): runa del búho y Bola de Neutra con PURE PvP (comprobada sin jugar; sin probar en juego)
 
 - **`AllowOwlShapeshift` (True).** Con False, la runa del búho (`DAL_ShardItemConsumable_Rune_Shapeshift_Owl`) se sigue fabricando y comprando, pero al usarla no da `Buff_Shapeshift_Owl` ni se gasta: se dejan vacíos `BuffToGiveOwnerCharacter` y `bConsumeItemOnUse` en su objeto por defecto (desplazamientos por reflexión, comprobados con su valor).
