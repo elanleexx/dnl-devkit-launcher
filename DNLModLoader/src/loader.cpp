@@ -25,7 +25,7 @@
 #include <intrin.h>
 #include "version_exports.h"
 
-static const wchar_t* kVersion = L"1.18";
+static const wchar_t* kVersion = L"1.19";
 static FILE* gLog = nullptr;
 static CRITICAL_SECTION gLogLock;
 static char* gBase = nullptr;
@@ -116,7 +116,9 @@ static void ExeDir(wchar_t* out) { GetModuleFileNameW(nullptr, out, MAX_PATH); i
 // 1.12: ajustes nuevos de PURE PvP. Se leen donde los pone el PDF (Game.ini, [/script/dnl.shootergamemode]) y, si no están, de
 // GameUserSettings.ini [ServerSettings]. Devuelve 'def' si no están en ninguno.
 static void PvPSetting(const wchar_t* key, const wchar_t* def, wchar_t* out, int max);
-static int gPawnPSOff = -1, gLoginOff = -1; static double gLoginProtect = 5.0;
+static int gPawnPSOff = -1, gLoginOff = -1; static double gLoginProtect = 0.0;
+static void* gStationCls[2] = {};   // 1.19: Spell Generator y Magic Ammo Hub: el cargador les da PickupGivesItem, pero siguen la regla de tiempo
+static bool IsPetrified(void* ch);
 static bool WriteCode(void* p, const void* bytes, size_t n); static bool RawWrite(void* p, const void* bytes, size_t n);
 
 static bool CheckVersion() {
@@ -824,8 +826,9 @@ static void PvPReadOffsets() {
     if (gPropOffPos < 0) return;
     if (char* p = LoadObj(L"/Script/Engine.Pawn:PlayerState")) if (Readable(p, 0x100)) gPawnPSOff = *(int*)(p + gPropOffPos);
     if (char* p = FindProp(L"ShooterPlayerState", L"CurrentLoginTime")) gLoginOff = *(int*)(p + gPropOffPos);
-    wchar_t v[32]; PvPSetting(L"PreventOfflinePvPConnectionInvincibleInterval", L"5", v, 32);
-    gLoginProtect = _wtof(v); if (gLoginProtect < 0) gLoginProtect = 0;
+    // 1.19: RETIRADO a petición de los probadores (se abusaba de la invulnerabilidad al conectarse): PreventOfflinePvPConnectionInvincibleInterval
+    // ya no se lee y la protección queda en 0.
+    gLoginProtect = 0;
     Log(L"conexión: protección %.0f s tras conectarse (PreventOfflinePvPConnectionInvincibleInterval); Pawn.PlayerState +0x%X, CurrentLoginTime +0x%X",
         gLoginProtect, gPawnPSOff, gLoginOff);
 }
@@ -869,6 +872,7 @@ static void PatchPvPStations() {
         pickOff, pinB, pinM, dropB, dropM, lockB, lockM);
     for (const Station& st : kSt) {
         char* cdo = LoadObj(st.cdo); char* item = LoadObj(st.item);
+        if (cdo) gStationCls[&st - kSt] = (void*)Q(cdo + 0x10);
         if (!cdo || !item || !Readable(cdo + pickOff, 8) || !Readable(cdo + lockB, 1) || !Readable(cdo + dropB, 1)) { Log(L"PURE PvP: %s no se pudo cargar", st.name); continue; }
         if (!(cdo[pinB] & pinM)) { Log(L"PURE PvP: %s sin bSupportsPinLocking: los bits no cuadran, no se toca", st.name); continue; }
         uint64_t old = Q(cdo + pickOff);
@@ -943,7 +947,7 @@ static bool gAlwaysPickup = true; static double gPickupWindow = 30.0;
 static bool PickupByAge(char* s) {
     if (gAlwaysPickup) return true;
     uint64_t cls = Q(s + 0x10), cdo = cls ? Q((char*)cls + 0xF8) : 0;
-    if (cdo && Q((char*)cdo + gPickOff)) return true;
+    if (cdo && Q((char*)cdo + gPickOff) && (void*)cls != gStationCls[0] && (void*)cls != gStationCls[1]) return true;   // torres: siempre
     const int d = (A == &kGame) ? 0 : 0xC0;
     char* w = ((char* (*)(void*))(*(void***)s)[0xF0 / 8])(s); if (!w || !Readable(w + 0x9F8, 8)) return false;
     const bool authority = *(unsigned char*)(s + A->roleOff) == 3;
@@ -1185,9 +1189,10 @@ static double HookDecayTime(char* st) {
     return r;
 }
 static void PatchFastDecay() {
-    gFastDecay = PvPBool(L"OnlyDecayUnsnappedCoreStructures", true);
+    // 1.19: RETIRADO a petición de los probadores (se podía abusar para derribar bases ajenas): ya no se lee el .ini y no se engancha nada.
+    gFastDecay = false;
+    if (!gFastDecay) { Log(L"cimientos sueltos: decaimiento rápido retirado en la 1.19 (como el juego; OnlyDecayUnsnappedCoreStructures se ignora)"); return; }
     wchar_t v[32]; PvPSetting(L"FastDecayInterval", L"43200", v, 32); gFastInterval = _wtof(v); if (gFastInterval <= 0) gFastInterval = 43200.0;
-    if (!gFastDecay) { Log(L"cimientos sueltos: OnlyDecayUnsnappedCoreStructures=False (como el juego)"); return; }
     bool ok = PatchJump((A == &kGame) ? 0x381050 : 0x3E5660, "40534883ec20488b01488bd9ff90f0000000", (void*)&HookDecayTime, 18, (void**)&gDecayOrig);
     Log(L"cimientos sueltos: OnlyDecayUnsnappedCoreStructures=True, abandonados a los %.0f s (FastDecayInterval), gancho %s", gFastInterval, ok ? L"sí" : L"NO");
 }
@@ -1337,7 +1342,7 @@ static void PatchPreventionVolumes() {
 typedef void* (*CastFn)(void*);
 typedef bool (*ReleaseFn)(void*, float*, void*, void*, void*);
 typedef bool (*IgnoreFn)(void*, void*);
-static CastFn gBolaCastOrig = nullptr; static ReleaseFn gBolaReleaseOrig = nullptr; static IgnoreFn gTowerIgnoreOrig = nullptr;
+static ReleaseFn gBolaReleaseOrig = nullptr; static IgnoreFn gTowerIgnoreOrig = nullptr;
 static bool gBolaDungeons = false, gTowerPetrified = true; static int gPetrB = -1; static unsigned char gPetrM = 0; static volatile LONG gBolaLogs = 0;
 static void* ActorWorld(void* actor) { void** vt = actor ? *(void***)actor : nullptr; return vt ? reinterpret_cast<void* (*)(void*)>(vt[0xF0 / 8])(actor) : nullptr; }
 static bool InDungeon(void* actor, float* loc) {
@@ -1353,15 +1358,20 @@ static float* ActorLoc(void* actor) {
     float* l = root ? (float*)(root + (game ? 0x130 : 0x1F0)) : nullptr;
     return l && Readable(l, 12) ? l : nullptr;
 }
-static void* HookBolaCast(void* target) {
-    void* dino = gBolaCastOrig(target);
+typedef bool (*CanCaptureFn)(void*, void*);
+static CanCaptureFn gBolaCanOrig = nullptr; static volatile LONG gBolaCalls = 0;
+static bool HookBolaCanCapture(void* weapon, void* dino) {
     __try {
-        if (dino && gPvPActive && !gBolaDungeons && InDungeon(dino, ActorLoc(dino))) {
-            if (InterlockedIncrement(&gBolaLogs) <= 20) Log(L"Bola de Neutra: captura rechazada dentro de una mazmorra");
-            return nullptr;
+        if (dino && gPvPActive && !gBolaDungeons) {
+            bool in = InDungeon(dino, ActorLoc(dino));
+            if (InterlockedIncrement(&gBolaCalls) <= 5) Log(L"Bola de Neutra: intento de captura (%s)", in ? L"en mazmorra" : L"fuera de mazmorra");
+            if (in) {
+                if (InterlockedIncrement(&gBolaLogs) <= 20) Log(L"Bola de Neutra: captura rechazada dentro de una mazmorra");
+                return false;
+            }
         }
     } __except (EXCEPTION_EXECUTE_HANDLER) {}
-    return dino;
+    return gBolaCanOrig(weapon, dino);
 }
 static bool HookBolaRelease(void* item, float* loc, void* a3, void* err, void* outLoc) {
     __try {
@@ -1376,7 +1386,7 @@ static bool HookBolaRelease(void* item, float* loc, void* a3, void* err, void* o
     return gBolaReleaseOrig(item, loc, a3, err, outLoc);
 }
 static bool HookTowerIgnore(void* tower, void* ch) {
-    if (ch && gPvPActive && gTowerPetrified && gPetrB >= 0 && Readable((char*)ch + gPetrB, 1) && (((unsigned char*)ch)[gPetrB] & gPetrM)) return true;
+    __try { if (ch && gPvPActive && gTowerPetrified && IsPetrified(ch)) return true; } __except (EXCEPTION_EXECUTE_HANDLER) {}
     return gTowerIgnoreOrig(tower, ch);
 }
 // Cambia el destino de un «call rel32» (comprobando el destino esperado) por 'hook', a través de un salto cercano; devuelve el destino original.
@@ -1389,17 +1399,62 @@ static bool RedirectCall(DWORD site, DWORD expect, void* hook, void** orig) {
     int32_t rel = (int32_t)(t - (c + 5));
     return WriteCode(c + 1, &rel, 4);
 }
+// 1.19: bIsPetrifaction no es un campo de la criatura (es de FProjectileWeaponData, la configuración del proyectil), así que en la 1.17-1.18
+// las torres nunca ignoraban a la criatura petrificada. Ahora se engancha APrimalCharacter::ServerPetrifactionActor_Implementation (entrada
+// virtual +0xBD0, la misma en juego y servidor; xmm1 = segundos) en la tabla de las criaturas y de los personajes: se anota quién queda
+// petrificado y hasta cuándo, y HookTowerIgnore lo ignora mientras dure.
+struct PetrEntry { void* ch; ULONGLONG until; };
+static PetrEntry gPetr[256]; static SRWLOCK gPetrLock = SRWLOCK_INIT;
+struct PetrVt { void** vt; void* orig; };
+static PetrVt gPetrVt[4]; static int gPetrVtN = 0; static bool gPetrInit = false;
+typedef void (*PetrFn)(void*, float);
+static void HookPetrify(void* self, float secs) {
+    __try {
+        if (self && secs > 0.f && secs < 600.f) {
+            ULONGLONG now = GetTickCount64(), until = now + (ULONGLONG)(secs * 1000.f) + 500;
+            AcquireSRWLockExclusive(&gPetrLock);
+            int slot = -1;
+            for (int i = 0; i < 256; ++i) { if (gPetr[i].ch == self) { slot = i; break; } if (slot < 0 && (!gPetr[i].ch || gPetr[i].until < now)) slot = i; }
+            if (slot >= 0) { gPetr[slot].ch = self; gPetr[slot].until = until; }
+            ReleaseSRWLockExclusive(&gPetrLock);
+            if (InterlockedIncrement(&gBolaLogs) <= 40) Log(L"criatura petrificada %.1f s: las torres la ignoran mientras dure", secs);
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    void** vt = self ? *(void***)self : nullptr;
+    for (int i = 0; i < gPetrVtN; ++i) if (gPetrVt[i].vt == vt) { ((PetrFn)gPetrVt[i].orig)(self, secs); return; }
+    for (int i = 0; i < gPetrVtN; ++i) if (gPetrVt[i].orig) { ((PetrFn)gPetrVt[i].orig)(self, secs); return; }   // no debería pasar
+}
+static bool IsPetrified(void* ch) {
+    ULONGLONG now = GetTickCount64(); bool r = false;
+    AcquireSRWLockShared(&gPetrLock);
+    for (int i = 0; i < 256; ++i) if (gPetr[i].ch == ch) { r = gPetr[i].until >= now; break; }
+    ReleaseSRWLockShared(&gPetrLock);
+    return r;
+}
 static void ResolvePetrified() {
-    if (gPetrB >= 0 || gPropOffPos < 0) return;
-    int b = -1; unsigned char m = 0;
-    if (BoolBit(L"PrimalCharacter", L"bIsPetrifaction", b, m) && b > 0 && b < 0x3000) { gPetrB = b; gPetrM = m; Log(L"torres: bIsPetrifaction en +0x%X (máscara 0x%02X)", b, m); }
-    else Log(L"torres: no se encontró bIsPetrifaction; las torres no ignoran a las criaturas petrificadas");
+    if (gPetrInit) return;
+    gPetrInit = true;
+    const wchar_t* cdos[] = { L"/Script/DNL.Default__PrimalDinoCharacter", L"/Script/DNL.Default__PrimalCharacter", L"/Script/DNL.Default__ShooterCharacter" };
+    const int idx = 0xBD0 / 8;
+    for (const wchar_t* c : cdos) {
+        char* o = LoadObj(c); void** vt = o ? *(void***)o : nullptr; if (!vt || !Readable(vt + idx, 8)) continue;
+        bool seen = false; for (int i = 0; i < gPetrVtN; ++i) if (gPetrVt[i].vt == vt) seen = true;
+        if (seen || gPetrVtN >= 4) continue;
+        void* orig = vt[idx]; if ((char*)orig < (char*)gBase || (char*)orig > (char*)gBase + 0x8000000) continue;
+        void* hook = (void*)&HookPetrify;
+        if (RawWrite(vt + idx, &hook, 8)) { gPetrVt[gPetrVtN].vt = vt; gPetrVt[gPetrVtN].orig = orig; ++gPetrVtN; }
+    }
+    Log(L"torres: petrificación enganchada en %d tablas (las torres ignoran a la criatura recién soltada de la Bola)", gPetrVtN);
 }
 static void PatchBola() {
     const bool game = (A == &kGame);
     gBolaDungeons = PvPBool(L"AllowNeutraBolaInDungeons", false);
     gTowerPetrified = PvPBool(L"TurretsIgnorePetrifiedCreatures", true);
-    bool c = RedirectCall(game ? 0x4B1962 : 0x51D252, game ? 0x135970 : 0x19AD30, (void*)&HookBolaCast, (void**)&gBolaCastOrig);
+    // 1.19: la 1.17 enganchaba SavePetParam (juego 0x4B1962 / servidor 0x51D252), que es de la ReviveRock (Dal_WeapReviveRock), no de la
+    // Bola: por eso la captura en mazmorras seguía funcionando. La Bola es nativa (AShooterWeaponDetentionSphere): su disparo (juego 0x600xxx /
+    // servidor 0x665390, entrada +0xA28) pregunta «¿se puede capturar?» (juego 0x6011C0 / servidor 0x6658A0: listas blanca +0xDF0 y negra +0xE00
+    // en el servidor) y, si es que no, el juego cancela y avisa al jugador con su propio mensaje (0xD3).
+    bool c = RedirectCall(game ? 0x600F12 : 0x6655F2, game ? 0x6011C0 : 0x6658A0, (void*)&HookBolaCanCapture, (void**)&gBolaCanOrig);
     bool r = RedirectCall(game ? 0x5E6E83 : 0x64ACA3, game ? 0x33FA50 : 0x3A4020, (void*)&HookBolaRelease, (void**)&gBolaReleaseOrig);
     bool t = RedirectCall(game ? 0x429E45 : 0x494385, game ? 0x42A460 : 0x4949A0, (void*)&HookTowerIgnore, (void**)&gTowerIgnoreOrig);
     Log(L"Bola de Neutra: captura %s, suelta %s (AllowNeutraBolaInDungeons=%s%s); torres e inmunes %s (TurretsIgnorePetrifiedCreatures=%s)",
@@ -1576,42 +1631,53 @@ static void PatchTowerStacking() {
     Log(L"torres: %s", gStackOn ? L"no se pueden colocar encima de otra torre (PURE PvP)" : L"se pueden apilar como en el juego");
 }
 // 1.18 (PURE PvP, petición del probador): fabricación más rápida en forjas (Forge y Finery) y trituradoras (Mortar and Pestle normal y de
-// nivel alto). UPrimalInventoryComponent::CraftingItemSpeed se multiplica por StationCraftingSpeedMultiplier (2.0 por defecto; 1.0 = como el
-// juego) en el objeto por defecto de su inventario y en la plantilla del inventario de la estructura (MyInventoryComponent), de la que salen
-// las piezas que se colocan o se cargan. Sin PURE PvP se reponen los valores originales.
-struct CraftFix { const wchar_t* inv; const wchar_t* st; float* p[2]; float orig[2]; };
-static CraftFix gCraft[4] = {
-    { L"/Game/Mods/DarkAndLight/PrimalEarth/CoreBlueprints/Inventories/DAL_PrimalInventoryBP_Forge.Default__DAL_PrimalInventoryBP_Forge_C",
-      L"/Game/Mods/DarkAndLight/PrimalEarth/CoreBlueprints/Structure/Arrangement/LiftEQU/DAL_Forge_BP.Default__DAL_Forge_BP_C" },
-    { L"/Game/Mods/DarkAndLight/PrimalEarth/CoreBlueprints/Inventories/DAL_PrimalInventoryBP_Finery.Default__DAL_PrimalInventoryBP_Finery_C",
-      L"/Game/Mods/DarkAndLight/PrimalEarth/CoreBlueprints/Structure/Arrangement/LiftEQU/DAL_Finery_BP.Default__DAL_Finery_BP_C" },
-    { L"/Game/Mods/DarkAndLight/PrimalEarth/CoreBlueprints/Inventories/DAL_PrimalInventoryBP_MortarAndPestle.Default__DAL_PrimalInventoryBP_MortarAndPestle_C",
-      L"/Game/Mods/DarkAndLight/PrimalEarth/CoreBlueprints/Structure/Arrangement/LiftEQU/DAL_MortarAndPestle_BP.Default__DAL_MortarAndPestle_BP_C" },
-    { L"/Game/Mods/DarkAndLight/PrimalEarth/CoreBlueprints/Inventories/DAL_PrimalInventoryBP_HighLevel_MortarAndPestle.Default__DAL_PrimalInventoryBP_HighLevel_MortarAndPestle_C",
-      L"/Game/Mods/DarkAndLight/PrimalEarth/CoreBlueprints/Structure/Arrangement/LiftEQU/DAL_Structure_HighLevel_MortarAndPestle.Default__DAL_Structure_HighLevel_MortarAndPestle_C" },
-};
-static bool gCraftInit = false; static float gCraftMul = 1.f;
+// nivel alto), por StationCraftingSpeedMultiplier (2.0 por defecto; 1.0 = como el juego).
+// 1.19: en la 1.18 se cambiaba CraftingItemSpeed en el objeto por defecto del inventario, pero las piezas colocadas copian su propia
+// plantilla y no cambiaban (el probador: «NOT WORKING»). Ahora se engancha UPrimalInventoryComponent::GetCraftingSpeed, que el juego usa
+// para el avance (CraftingItemSpeed, juego +0x22C / servidor +0x2F4, por el modificador del jugador si el inventario es de un personaje):
+// sus dos salidas (juego 0x2E8019 y 0x2E8027 / servidor 0x34DF59 y 0x34DF67, 14 bytes cada una) saltan a un puente que hace lo mismo y
+// llama a CraftSpeedAdjust, que multiplica solo si el inventario es de una de esas cuatro clases. Sirve para las piezas ya colocadas.
+static const wchar_t* kCraftInv[4] = {
+    L"/Game/Mods/DarkAndLight/PrimalEarth/CoreBlueprints/Inventories/DAL_PrimalInventoryBP_Forge.Default__DAL_PrimalInventoryBP_Forge_C",
+    L"/Game/Mods/DarkAndLight/PrimalEarth/CoreBlueprints/Inventories/DAL_PrimalInventoryBP_Finery.Default__DAL_PrimalInventoryBP_Finery_C",
+    L"/Game/Mods/DarkAndLight/PrimalEarth/CoreBlueprints/Inventories/DAL_PrimalInventoryBP_MortarAndPestle.Default__DAL_PrimalInventoryBP_MortarAndPestle_C",
+    L"/Game/Mods/DarkAndLight/PrimalEarth/CoreBlueprints/Inventories/DAL_PrimalInventoryBP_HighLevel_MortarAndPestle.Default__DAL_PrimalInventoryBP_HighLevel_MortarAndPestle_C" };
+static void* gCraftCls[4] = {}; static bool gCraftInit = false, gCraftHooked = false; static volatile float gCraftMul = 1.f;
+static float CraftSpeedAdjust(void* comp, float v) {
+    if (gCraftMul == 1.f || !comp) return v;
+    __try { for (void* c : gCraftCls) if (c && IsA(comp, c)) return v * gCraftMul; } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    return v;
+}
+static bool HookCraftExit(DWORD site, const unsigned char* insn8, unsigned char reg /*0x83 rbx, 0x87 rdi*/, unsigned char popByte) {
+    unsigned char* c = (unsigned char*)gBase + site;
+    if (memcmp(c, insn8, 8) != 0 || c[8] != 0x48 || c[9] != 0x83 || c[10] != 0xC4 || c[11] != 0x20 || c[12] != popByte || c[13] != 0xC3) return false;
+    unsigned char* t = AllocNear(c, 64); if (!t) return false;
+    int n = 0;
+    memcpy(t + n, insn8, 8); n += 8;                                         // mulss/movss xmm0,[reg+campo]  (lo que hacía el juego)
+    t[n++] = 0x0F; t[n++] = 0x28; t[n++] = 0xC8;                             // movaps xmm1, xmm0
+    t[n++] = 0x48; t[n++] = 0x8B; t[n++] = (reg == 0x87) ? 0xCF : 0xCB;      // mov rcx, rdi / rbx
+    t[n++] = 0x48; t[n++] = 0xB8; *(uint64_t*)(t + n) = (uint64_t)&CraftSpeedAdjust; n += 8;   // mov rax, CraftSpeedAdjust
+    t[n++] = 0xFF; t[n++] = 0xD0;                                            // call rax (rsp alineada: el hueco de 0x20 es de esta función)
+    t[n++] = 0x48; t[n++] = 0x83; t[n++] = 0xC4; t[n++] = 0x20; t[n++] = popByte; t[n++] = 0xC3;   // add rsp,20h; pop; ret
+    unsigned char jmp[14] = { 0x48, 0xB8, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xE0, 0xCC, 0xCC };   // mov rax, puente; jmp rax
+    *(uint64_t*)(jmp + 2) = (uint64_t)t;
+    return RawWrite(c, jmp, sizeof jmp);
+}
 static void PatchCraftSpeed() {
     if (!gCraftInit) {
-        if (!gPvPActive || gPropOffPos < 0) return;
+        if (!gPvPActive) return;
         gCraftInit = true;
-        char* ps = FindProp(L"PrimalInventoryComponent", L"CraftingItemSpeed"); char* pi = FindProp(L"PrimalStructureItemContainer", L"MyInventoryComponent");
-        int so = ps ? *(int*)(ps + gPropOffPos) : -1, io = pi ? *(int*)(pi + gPropOffPos) : -1;
-        if (so <= 0 || so > 0x2000 || io <= 0 || io > 0x2000) { Log(L"fabricación: propiedades no encontradas (+0x%X, +0x%X)", so, io); return; }
-        for (CraftFix& f : gCraft) {
-            char* inv = LoadObj(f.inv); char* st = LoadObj(f.st); char* tpl = (st && Readable(st + io, 8)) ? (char*)Q(st + io) : nullptr;
-            char* objs[2] = { inv, tpl };
-            for (int k = 0; k < 2; ++k) {
-                float* v = (objs[k] && Readable(objs[k] + so, 4)) ? (float*)(objs[k] + so) : nullptr;
-                if (v && *v > 0.01f && *v < 100.f) { f.p[k] = v; f.orig[k] = *v; }
-            }
-            Log(L"fabricación: %s -> inventario %s, plantilla %s", wcsrchr(f.st, L'.') + 1, f.p[0] ? L"sí" : L"NO", f.p[1] ? L"sí" : L"NO");
-        }
+        int found = 0;
+        for (int k = 0; k < 4; ++k) { char* cdo = LoadObj(kCraftInv[k]); gCraftCls[k] = cdo ? (void*)Q(cdo + 0x10) : nullptr; if (gCraftCls[k]) ++found; }
+        const bool game = (A == &kGame);
+        const DWORD e1 = game ? 0x2E8019 : 0x34DF59, e2 = game ? 0x2E8027 : 0x34DF67; const unsigned off = game ? 0x22C : 0x2F4;
+        unsigned char mul8[8] = { 0xF3, 0x0F, 0x59, 0x83 }, mov8[8] = { 0xF3, 0x0F, 0x10, 0x83 }; memcpy(mul8 + 4, &off, 4); memcpy(mov8 + 4, &off, 4);
+        gCraftHooked = found > 0 && HookCraftExit(e1, mul8, 0x83, 0x5B) && HookCraftExit(e2, mov8, 0x83, 0x5B);
+        Log(L"fabricación: %d de 4 inventarios; GetCraftingSpeed %s", found, gCraftHooked ? L"enganchado" : L"NO enganchado (código distinto)");
     }
     float mul = 1.f;
-    if (gPvPActive) { wchar_t v[32]; PvPSetting(L"StationCraftingSpeedMultiplier", L"2.0", v, 32); mul = (float)_wtof(v); if (mul < 0.1f || mul > 20.f) mul = 2.f; }
+    if (gPvPActive && gCraftHooked) { wchar_t v[32]; PvPSetting(L"StationCraftingSpeedMultiplier", L"2.0", v, 32); mul = (float)_wtof(v); if (mul < 0.1f || mul > 20.f) mul = 2.f; }
     if (mul == gCraftMul) return;
-    for (CraftFix& f : gCraft) for (int k = 0; k < 2; ++k) if (f.p[k]) *f.p[k] = f.orig[k] * mul;
     gCraftMul = mul;
     Log(L"fabricación en forjas y trituradoras: x%.2f%s", mul, gPvPActive ? L" (StationCraftingSpeedMultiplier)" : L" (como el juego)");
 }

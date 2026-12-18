@@ -456,3 +456,11 @@ Cada estación crea sus planos desde una lista fija de su plantilla (`DefaultInv
 - **Spell Generator y Magic Ammo Hub:** `bSupportsLocking` a 1 (sin él no salía «Lock»), y encender/apagar (0x258) y alcance (0x1773 / 0x138C) solo para la casa, con el mismo permiso que las torres.
 - **Zonas de no construcción:** el comedero de domar (`DAL_FeedingTrough_BP_Tame`) se permite en las mazmorras. Función del servidor: 0x6936B0 (antes anotada como 0x693700).
 - Comprobado cargando los dos ejecutables en memoria sin ejecutarlos: todos los sitios coinciden. Sin probar en el juego.
+
+## Versión 1.19 (18-dic-2026): segundo informe del probador de PURE PvP (comprobada sin jugar; sin probar en juego)
+
+- **`StationCraftingSpeedMultiplier` funciona.** En la 1.18 no hacía nada; ahora el gancho está en `GetCraftingSpeed` de las estaciones (forjas, refinerías, morteros).
+- **Spell Generator y Magic Ammo Hub** siguen la misma regla de recogida que las demás estructuras (`AlwaysAllowStructurePickup`, 30 s). Las Spell Towers se pueden recoger siempre.
+- **Torres y criaturas petrificadas:** el gancho virtual de petrificación (+0xBD0) marca la criatura y las torres no la atacan mientras dura.
+- **Bola de Neutra en mazmorras:** la 1.17 enganchaba `SavePetParam`, que es de la ReviveRock, y la captura no se bloqueaba. Ahora se engancha la pregunta nativa del arma de la Bola (`AShooterWeaponDetentionSphere`) «¿se puede capturar?» (juego 0x600F12 → 0x6011C0, servidor 0x6655F2 → 0x6658A0): dentro de una mazmorra responde que no y el juego cancela con su propio aviso. La suelta (impacto del proyectil) ya era correcta.
+- **Retirados:** el decaimiento rápido de cimientos y pilares sueltos (`OnlyDecayUnsnappedCoreStructures`, `FastDecayInterval`) y la protección al conectarse (`PreventOfflinePvPConnectionInvincibleInterval`). Si siguen en el `.ini`, se ignoran.

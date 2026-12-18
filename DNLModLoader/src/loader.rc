@@ -2,8 +2,8 @@
 #include <winver.h>
 
 VS_VERSION_INFO VERSIONINFO
- FILEVERSION     1,18,0,0
- PRODUCTVERSION  1,18,0,0
+ FILEVERSION     1,19,0,0
+ PRODUCTVERSION  1,19,0,0
  FILEFLAGSMASK   VS_FFI_FILEFLAGSMASK
  FILEFLAGS       0
  FILEOS          VOS_NT_WINDOWS32
@@ -15,7 +15,7 @@ BEGIN
         BLOCK "040904B0"
         BEGIN
             VALUE "FileDescription",  "DNL Mod Loader - fixes mod loading in Dark and Light (version.dll proxy)\0"
-            VALUE "FileVersion",      "1.18.0.0\0"
+            VALUE "FileVersion",      "1.19.0.0\0"
             VALUE "InternalName",     "DNLModLoader\0"
             VALUE "OriginalFilename", "version.dll\0"
             VALUE "ProductName",      "DNL Mod Loader\0"
