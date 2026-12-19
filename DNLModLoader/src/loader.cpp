@@ -25,7 +25,7 @@
 #include <intrin.h>
 #include "version_exports.h"
 
-static const wchar_t* kVersion = L"1.20";
+static const wchar_t* kVersion = L"1.21";
 static FILE* gLog = nullptr;
 static CRITICAL_SECTION gLogLock;
 static char* gBase = nullptr;
@@ -944,6 +944,35 @@ static bool IsA(void* obj, void* cls) {
 // En un cliente unido (Role != 3) solo se conoce la hora en que la pieza apareció en su equipo (CreationTime): sirve para el menú, y decide el
 // servidor.
 static bool gAlwaysPickup = true; static double gPickupWindow = 30.0;
+// 1.21 (probadores, servidor dedicado): con CreationTime, cada vez que el jugador volvía a cargar las piezas (se alejaba y volvía) el menú
+// ofrecía otra vez «Pick up» durante 30 s. OriginalCreationTime SÍ se replica (está en la lista de AActor, juego 0x1BF2817, +0x238) y es
+// hora del servidor; la hora del servidor en el cliente es ShooterGameState.NetworkTime (replicada) más lo que haya pasado desde que cambió.
+// GameState: juego 0x12BE40(mundo), servidor 0x1916E0 (como en la comprobación de bServerPVE).
+static int gNetTimeOff = -2, gNetTimeSize = 0;
+static bool ServerNowOnClient(char* w, double& out) {
+    if (gNetTimeOff == -2 && gPropOffPos >= 0) {
+        gNetTimeOff = -1;
+        static const wchar_t* const kGs[] = { L"ShooterGameState", L"PrimalGameState", L"DNLGameState" };
+        for (const wchar_t* c : kGs) {
+            char* p = FindProp(c, L"NetworkTime"); if (!p) continue;
+            int off = *(int*)(p + gPropOffPos); wchar_t tn[64] = L"?"; ObjName(*(void**)(p + 0x10), tn, 64);   // clase de la propiedad
+            int es = wcsstr(tn, L"Double") ? 8 : wcsstr(tn, L"Float") ? 4 : 0;
+            if (off > 0 && off < 0x4000 && es) { gNetTimeOff = off; gNetTimeSize = es; }
+            Log(L"recogida: %s.NetworkTime +0x%X (%s)%s", c, off, tn, gNetTimeOff > 0 ? L"" : L" — no se usa");
+            break;
+        }
+        if (gNetTimeOff < 0) Log(L"recogida: sin NetworkTime, el cliente usa la hora en que la pieza le apareció");
+    }
+    if (gNetTimeOff <= 0) return false;
+    char* gs = ((char* (*)(char*))(gBase + ((A == &kGame) ? 0x12BE40 : 0x1916E0)))(w);
+    if (!gs || !Readable(gs + gNetTimeOff, 8)) return false;
+    const double nt = gNetTimeSize == 8 ? *(double*)(gs + gNetTimeOff) : (double)*(float*)(gs + gNetTimeOff);
+    const double local = *(double*)(w + 0x9F8);
+    static double lastNT = -1.0, lastLocal = 0.0;
+    if (nt != lastNT) { lastNT = nt; lastLocal = local; }
+    if (!(nt > 0.0)) return false;
+    out = nt + (local - lastLocal); return true;
+}
 static bool PickupByAge(char* s) {
     if (gAlwaysPickup) return true;
     uint64_t cls = Q(s + 0x10), cdo = cls ? Q((char*)cls + 0xF8) : 0;
@@ -951,8 +980,11 @@ static bool PickupByAge(char* s) {
     const int d = (A == &kGame) ? 0 : 0xC0;
     char* w = ((char* (*)(void*))(*(void***)s)[0xF0 / 8])(s); if (!w || !Readable(w + 0x9F8, 8)) return false;
     const bool authority = *(unsigned char*)(s + A->roleOff) == 3;
-    double age = *(double*)(w + 0x9F8) - *(double*)(s + (authority ? 0x238 : 0x230) + d);
-    return age >= 0 && age <= gPickupWindow;
+    double age, sn;
+    if (authority) age = *(double*)(w + 0x9F8) - *(double*)(s + 0x238 + d);
+    else if (ServerNowOnClient(w, sn)) age = sn - *(double*)(s + 0x238 + d);
+    else age = *(double*)(w + 0x9F8) - *(double*)(s + 0x230 + d);
+    return age >= -2.0 && age <= gPickupWindow;   // -2: margen por la estimación de la hora del servidor
 }
 static void EnsurePickup(char* s) {
     if (!gPvPActive || gPickOff < 0 || gConsumeOff < 0 || !s) return;
@@ -1143,7 +1175,7 @@ static bool PatchBytes(DWORD rva, const char* expHex, const void* bytes, size_t 
 static bool Bridge(DWORD rva, const char* expHex, size_t n, const unsigned char* pre, size_t preN, const unsigned char* post = nullptr, size_t postN = 0) {
     unsigned char w[32]; int k = HexToBytes(expHex, w); unsigned char* site = (unsigned char*)gBase + rva;
     if (k < (int)n || memcmp(site, w, k) != 0) { Log(L"  bytes inesperados en %X: no se toca", rva); return false; }
-    unsigned char* t = AllocNear(site, 64); if (!t || llabs((long long)(t - (site + 5))) > 0x7FFF0000LL) return false;
+    unsigned char* t = AllocNear(site, preN + n + postN + 16 > 64 ? preN + n + postN + 16 : 64); if (!t || llabs((long long)(t - (site + 5))) > 0x7FFF0000LL) return false;
     size_t o = 0; if (preN) memcpy(t, pre, preN); o += preN; memcpy(t + o, site, n); o += n;
     if (postN) { memcpy(t + o, post, postN); o += postN; }
     t[o] = 0xE9; int32_t back = (int32_t)((site + n) - (t + o + 5)); memcpy(t + o + 1, &back, 4);
@@ -2789,21 +2821,53 @@ static void InstallModPatches() {
 // adicional a 0 ya no llega nunca y la criatura queda a -60 % para siempre (también domada) hasta que otra ralentización con adicional acaba.
 // Arreglo: antes de sobrescribir, si el modificador viejo era bSetValue + bSetAdditionalValue, su valor adicional
 // (juego +0xC9C, servidor +0xD64, por estado) vuelve a 0, como hace el tick cuando termina (juego 0x22ED6C, servidor 0x293D54).
+// 1.21 (probadores, servidor dedicado, 19-dic): la 1.20 solo cubría un sentido. Si la telaraña se vuelve a poner con la vía de refresco
+// del buff (juego/servidor: reinicio forzado) mientras corre el gancho, la telaraña sobrescribe el modificador del gancho (bSetValue sin
+// adicional). El tick, al acabar un modificador así, devuelve el estado a su máximo si StatusValueDefinitions[estado] lo pide (la velocidad
+// sí: juego 0x22ED75, servidor 0x293D5D); al sobrescribirlo ese paso se perdía y la velocidad se quedaba baja. Ahora, antes de sobrescribir
+// cualquier modificador bSetValue, se hace lo mismo que su final en el tick: con adicional → adicional a 0; sin adicional → valor al máximo
+// (si la definición lo pide). Se hace en C (StatusOverwriteFinish) desde un puente que guarda los registros.
+struct StatusOffs { DWORD cur, addv, maxA, maxB, f7flag, f7a, f7b, f7c; };
+static const StatusOffs kStatusGame = { 0xC50, 0xC9C, 0x164, 0x118, 0x13B2, 0x180, 0x134, 0xB30 };
+static const StatusOffs kStatusSrv  = { 0xD18, 0xD64, 0x22C, 0x1E0, 0x147A, 0x248, 0x1FC, 0xBF8 };
+static uint64_t gStatusDefsTest = 0;   // solo pruebas: tabla de definiciones falsa (sin motor)
+static volatile LONG gStatusFixCount = 0;
+static void StatusOverwriteFinish(char* comp, char* e) {
+    __try {
+        if (!comp || !e || !e[0x15]) return;
+        const int t = *(int*)e; if (t < 0 || t > 18) return;
+        const StatusOffs& o = (A == &kGame) ? kStatusGame : kStatusSrv;
+        if (e[0x16]) { *(float*)(comp + o.addv + t * 4) = 0.f; InterlockedIncrement(&gStatusFixCount); return; }
+        uint64_t tab = gStatusDefsTest;
+        if (!tab) { uint64_t g = Globals(); if (!g) return; tab = Q((void*)(g + 0x30)); if (!tab) tab = Q((void*)(g + 0x28)); }
+        if (!tab || !*(unsigned char*)(tab + (uint64_t)(t + 5) * 32)) return;
+        float mx = (t == 7 && !comp[o.f7flag]) ? (*(float*)(comp + o.f7a) + *(float*)(comp + o.f7b)) * *(float*)(comp + o.f7c)
+                                               : *(float*)(comp + o.maxA + t * 4) + *(float*)(comp + o.maxB + t * 4);
+        *(float*)(comp + o.cur + t * 4) = mx; InterlockedIncrement(&gStatusFixCount);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {}
+}
 static bool PatchStatusModReset() {
     const bool game = (A == &kGame);
-    const DWORD site = game ? 0x22E155 : 0x293237, addv = game ? 0xC9C : 0xD64;
-    unsigned char pre[38] = {
-        0x48, 0x63, 0xC2,                     // movsxd rax, edx          (índice encontrado)
-        0x48, 0xC1, 0xE0, 0x05,               // shl rax, 5               (32 bytes por modificador)
-        0x4C, 0x01, 0xC8,                     // add rax, r9              (datos de la lista)
-        0x80, 0x78, 0x15, 0x00, 0x74, 0x16,   // cmp byte [rax+15h], 0 / je fin   (bSetValue)
-        0x80, 0x78, 0x16, 0x00, 0x74, 0x10,   // cmp byte [rax+16h], 0 / je fin   (bSetAdditionalValue)
-        0x51,                                 // push rcx
-        0x48, 0x63, 0x08,                     // movsxd rcx, dword [rax]  (estado)
-        0xC7, 0x84, 0x8B, 0, 0, 0, 0, 0, 0, 0, 0,   // mov dword [rbx+rcx*4+adicional], 0
-        0x59 };                               // pop rcx ; fin:
-    memcpy(pre + 29, &addv, 4);
-    return Bridge(site, game ? "0f10442440488b7c2478" : "0f104424200f104c2430", 5, pre, sizeof pre);
+    const DWORD site = game ? 0x22E155 : 0x293237;
+    static const unsigned char head[] = {
+        0x50, 0x51, 0x52, 0x41, 0x50, 0x41, 0x51, 0x41, 0x52, 0x41, 0x53, 0x9C,   // push rax rcx rdx r8 r9 r10 r11 / pushfq
+        0x48, 0x63, 0xC2, 0x48, 0xC1, 0xE0, 0x05, 0x4C, 0x01, 0xC8,               // rax = r9 + índice*32 (modificador que se va a sobrescribir)
+        0x48, 0x89, 0xC2, 0x48, 0x89, 0xD9,                                       // rdx = modificador, rcx = rbx (componente de estado)
+        0x49, 0x89, 0xE3, 0x48, 0x83, 0xE4, 0xF0, 0x48, 0x81, 0xEC, 0x90, 0, 0, 0, // r11 = rsp; pila alineada a 16; sub rsp, 90h
+        0x4C, 0x89, 0x9C, 0x24, 0x80, 0, 0, 0,                                    // mov [rsp+80h], r11
+        0xF3, 0x0F, 0x7F, 0x44, 0x24, 0x20, 0xF3, 0x0F, 0x7F, 0x4C, 0x24, 0x30, 0xF3, 0x0F, 0x7F, 0x54, 0x24, 0x40,   // xmm0-2
+        0xF3, 0x0F, 0x7F, 0x5C, 0x24, 0x50, 0xF3, 0x0F, 0x7F, 0x64, 0x24, 0x60, 0xF3, 0x0F, 0x7F, 0x6C, 0x24, 0x70,   // xmm3-5
+        0x48, 0xB8 };                                                             // mov rax, imm64 (StatusOverwriteFinish)
+    static const unsigned char tail[] = {
+        0xFF, 0xD0,                                                               // call rax
+        0xF3, 0x0F, 0x6F, 0x44, 0x24, 0x20, 0xF3, 0x0F, 0x6F, 0x4C, 0x24, 0x30, 0xF3, 0x0F, 0x6F, 0x54, 0x24, 0x40,
+        0xF3, 0x0F, 0x6F, 0x5C, 0x24, 0x50, 0xF3, 0x0F, 0x6F, 0x64, 0x24, 0x60, 0xF3, 0x0F, 0x6F, 0x6C, 0x24, 0x70,
+        0x48, 0x8B, 0xA4, 0x24, 0x80, 0, 0, 0,                                    // mov rsp, [rsp+80h]
+        0x9D, 0x41, 0x5B, 0x41, 0x5A, 0x41, 0x59, 0x41, 0x58, 0x5A, 0x59, 0x58 }; // popfq / pop r11 r10 r9 r8 rdx rcx rax
+    unsigned char pre[sizeof head + 8 + sizeof tail];
+    memcpy(pre, head, sizeof head); void* fn = (void*)&StatusOverwriteFinish; memcpy(pre + sizeof head, &fn, 8);
+    memcpy(pre + sizeof head + 8, tail, sizeof tail);
+    return Bridge(site, game ? "0f104424404" "88b7c2478" : "0f104424200f104c2430", 5, pre, sizeof pre);
 }
 
 static void ApplySessionMods(const wchar_t* why) {
