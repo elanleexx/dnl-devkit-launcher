@@ -25,7 +25,7 @@
 #include <intrin.h>
 #include "version_exports.h"
 
-static const wchar_t* kVersion = L"1.19";
+static const wchar_t* kVersion = L"1.20";
 static FILE* gLog = nullptr;
 static CRITICAL_SECTION gLogLock;
 static char* gBase = nullptr;
@@ -2781,6 +2781,31 @@ static void InstallModPatches() {
     ToggleGroup(1, gPvPActive || !pvp);
     if (pvp) UseOwnRules();   // 1.16: también quita las que se cambian en caliente si PURE PvP ya no está activo
 }
+// 1.20: ralentización que no se quita (telaraña + ganchos). AddStatusValueModifier (juego 0x22DF50, servidor 0x2930A0) con
+// bResetExistingModifierDescriptionIndex busca el primer modificador de la lista del componente de estado con el mismo
+// StatusValueModifierDescriptionIndex y lo SOBRESCRIBE (juego 0x22E155, servidor 0x293237), sin mirar ni el estado ni el modo. Buff_Spideweb
+// (telaraña) pone SpeedMultiplier con bSetValue + bSetAdditionalValue (valor adicional = -0.6, que se vuelve a 0 al acabar) e índice 0;
+// Buff_Hook_SlowDown (gancho) lleva bResetExisting... con índice 0 y solo bSetValue: al sobrescribir el de la telaraña, el final que pone el
+// adicional a 0 ya no llega nunca y la criatura queda a -60 % para siempre (también domada) hasta que otra ralentización con adicional acaba.
+// Arreglo: antes de sobrescribir, si el modificador viejo era bSetValue + bSetAdditionalValue, su valor adicional
+// (juego +0xC9C, servidor +0xD64, por estado) vuelve a 0, como hace el tick cuando termina (juego 0x22ED6C, servidor 0x293D54).
+static bool PatchStatusModReset() {
+    const bool game = (A == &kGame);
+    const DWORD site = game ? 0x22E155 : 0x293237, addv = game ? 0xC9C : 0xD64;
+    unsigned char pre[38] = {
+        0x48, 0x63, 0xC2,                     // movsxd rax, edx          (índice encontrado)
+        0x48, 0xC1, 0xE0, 0x05,               // shl rax, 5               (32 bytes por modificador)
+        0x4C, 0x01, 0xC8,                     // add rax, r9              (datos de la lista)
+        0x80, 0x78, 0x15, 0x00, 0x74, 0x16,   // cmp byte [rax+15h], 0 / je fin   (bSetValue)
+        0x80, 0x78, 0x16, 0x00, 0x74, 0x10,   // cmp byte [rax+16h], 0 / je fin   (bSetAdditionalValue)
+        0x51,                                 // push rcx
+        0x48, 0x63, 0x08,                     // movsxd rcx, dword [rax]  (estado)
+        0xC7, 0x84, 0x8B, 0, 0, 0, 0, 0, 0, 0, 0,   // mov dword [rbx+rcx*4+adicional], 0
+        0x59 };                               // pop rcx ; fin:
+    memcpy(pre + 29, &addv, 4);
+    return Bridge(site, game ? "0f10442440488b7c2478" : "0f104424200f104c2430", 5, pre, sizeof pre);
+}
+
 static void ApplySessionMods(const wchar_t* why) {
     uint64_t act[64]; int na = ReadActiveMods(act, 64); bool cf = false, pvp = false;
     for (int i = 0; i < na; ++i) { if (act[i] == 3846725168ull) cf = true; if (act[i] == 3853879694ull) pvp = true; }
@@ -2828,6 +2853,7 @@ static DWORD WINAPI Worker(LPVOID) {
     InstallModPatches();
     Log(L"PURE PvP %s", gPvPActive ? L"activo" : L"no activo");
     Log(L"objetos ligados al alma (cierre al morir o viajar): %s", PatchSoulBind() ? L"corregido" : L"NO");
+    Log(L"ralentización que se quedaba (telaraña + gancho): %s", PatchStatusModReset() ? L"corregida" : L"NO");
     if (A == &kGame) Log(L"unión a servidores: lista de mods del servidor %s", PatchJoin() ? L"sí" : L"NO");
     StartSampler();
     return 0;
