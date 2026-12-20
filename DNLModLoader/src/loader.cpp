@@ -25,7 +25,7 @@
 #include <intrin.h>
 #include "version_exports.h"
 
-static const wchar_t* kVersion = L"1.23";
+static const wchar_t* kVersion = L"1.24";
 static FILE* gLog = nullptr;
 static CRITICAL_SECTION gLogLock;
 static char* gBase = nullptr;
@@ -1405,17 +1405,70 @@ static bool HookBolaCanCapture(void* weapon, void* dino) {
     } __except (EXCEPTION_EXECUTE_HANDLER) {}
     return gBolaCanOrig(weapon, dino);
 }
+static volatile LONG gBolaRelCalls = 0;
 static bool HookBolaRelease(void* item, float* loc, void* a3, void* err, void* outLoc) {
     __try {
         if (gPvPActive && !gBolaDungeons) {
             void* owner = reinterpret_cast<void* (*)(void*)>(gBase + A->getOwner)(item);
-            if (InDungeon(owner, loc)) {
+            // 1.24: el punto del impacto o el propio jugador dentro de una mazmorra
+            bool atHit = InDungeon(owner, loc), atOwner = owner ? InDungeon(owner, ActorLoc(owner)) : false;
+            if (InterlockedIncrement(&gBolaRelCalls) <= 10)
+                Log(L"Bola de Neutra: intento de suelta (impacto %s, jugador %s%s)", atHit ? L"en mazmorra" : L"fuera", atOwner ? L"en mazmorra" : L"fuera", owner ? L"" : L", sin dueño");
+            if (atHit || atOwner) {
                 if (InterlockedIncrement(&gBolaLogs) <= 20) Log(L"Bola de Neutra: suelta rechazada dentro de una mazmorra (la criatura sigue en la bola)");
                 return false;
             }
         }
     } __except (EXCEPTION_EXECUTE_HANDLER) {}
     return gBolaReleaseOrig(item, loc, a3, err, outLoc);
+}
+// 1.24: en el servidor dedicado la captura NO pasa por la comprobación local de arriba (la hace el cliente, que luego manda las RPC
+// ServerInitEffect y ServerSaveMonster de AShooterWeaponDetentionSphere). Se enganchan sus _Implementation en la tabla virtual de la clase
+// (+0xB40 ServerInitEffect(dino): efecto; +0xB38 ServerSaveMonster(dino): guarda la criatura en la bola; mismas entradas en juego y servidor,
+// servidor 0x666300 / 0x666B70). Si la criatura o el jugador están en una mazmorra no se hace nada: la criatura sigue libre.
+typedef void (*BolaRpcFn)(void*, void*);
+static BolaRpcFn gBolaSaveOrig = nullptr, gBolaInitOrig = nullptr; static volatile LONG gBolaSrvCalls = 0;
+static bool BolaBlocked(void* weapon, void* dino, const wchar_t* what) {
+    if (!weapon || !dino || !gPvPActive || gBolaDungeons) return false;
+    void* pawn = (void*)Q((char*)weapon + ((A == &kGame) ? 0x7E0 : 0x8A0));
+    bool d = InDungeon(dino, ActorLoc(dino)), p = pawn ? InDungeon(pawn, ActorLoc(pawn)) : false;
+    if (InterlockedIncrement(&gBolaSrvCalls) <= 10) Log(L"Bola de Neutra: %s (criatura %s, jugador %s)", what, d ? L"en mazmorra" : L"fuera", p ? L"en mazmorra" : L"fuera");
+    return d || p;
+}
+static void HookBolaSave(void* weapon, void* dino) {
+    bool block = false;
+    __try { block = BolaBlocked(weapon, dino, L"captura pedida al servidor"); } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    if (block) { if (InterlockedIncrement(&gBolaLogs) <= 20) Log(L"Bola de Neutra: captura rechazada dentro de una mazmorra (servidor)"); return; }
+    gBolaSaveOrig(weapon, dino);
+}
+static void HookBolaInit(void* weapon, void* dino) {
+    bool block = false;
+    __try { block = BolaBlocked(weapon, dino, L"efecto de captura pedido al servidor"); } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    if (block) return;
+    gBolaInitOrig(weapon, dino);
+}
+static bool gBolaSrvInit = false; static int PatchBolaVt(void** vt);
+static void ResolveBolaServer() {
+    if (gBolaSrvInit) return;
+    gBolaSrvInit = true;
+    char* o = LoadObj(L"/Script/DNL.Default__ShooterWeaponDetentionSphere"); void** vt = o ? *(void***)o : nullptr;
+    int ok = PatchBolaVt(vt);
+    Log(L"Bola de Neutra (servidor): ServerSaveMonster y ServerInitEffect enganchados %d de 2", ok);
+}
+static int PatchBolaVt(void** vt) {     // tabla de AShooterWeaponDetentionSphere: juego 0x2ED2940, servidor 0x2A775E0
+    int ok = 0;
+    struct { int off; void* hook; BolaRpcFn* orig; } e[2] = { { 0xB38, (void*)&HookBolaSave, &gBolaSaveOrig }, { 0xB40, (void*)&HookBolaInit, &gBolaInitOrig } };
+    for (auto& x : e) {
+        if (!vt || !Readable(vt + x.off / 8, 8)) break;
+        unsigned char* f = (unsigned char*)vt[x.off / 8];
+        // las dos empiezan con «test rdx, rdx; je» (no hacen nada sin criatura)
+        if (f < (unsigned char*)gBase || f > (unsigned char*)gBase + 0x8000000 || !Readable(f, 5) || f[0] != 0x48 || f[1] != 0x85 || f[2] != 0xD2 || (f[3] != 0x74 && !(f[3] == 0x0F && f[4] == 0x84))) {
+            Log(L"  Bola: entrada +%X inesperada, no se toca", x.off); continue;
+        }
+        *x.orig = (BolaRpcFn)f; void* h = x.hook;
+        if (RawWrite(vt + x.off / 8, &h, 8)) ++ok;
+    }
+    return ok;
 }
 static bool HookTowerIgnore(void* tower, void* ch) {
     __try { if (ch && gPvPActive && gTowerPetrified && IsPetrified(ch)) return true; } __except (EXCEPTION_EXECUTE_HANDLER) {}
@@ -1737,6 +1790,7 @@ static uint64_t HookLoadMods(void* self, uint64_t a2, uint64_t a3, uint64_t a4) 
     __try { PatchTowerStacking(); } __except (EXCEPTION_EXECUTE_HANDLER) { Log(L"  (error al impedir apilar torres)"); }
     __try { PatchCraftSpeed(); } __except (EXCEPTION_EXECUTE_HANDLER) { Log(L"  (error en la velocidad de fabricación)"); }
     __try { ResolvePetrified(); } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    __try { ResolveBolaServer(); } __except (EXCEPTION_EXECUTE_HANDLER) {}
     return r;
 }
 static bool InstallLoadModsHook() {
