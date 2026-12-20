@@ -25,7 +25,7 @@
 #include <intrin.h>
 #include "version_exports.h"
 
-static const wchar_t* kVersion = L"1.21";
+static const wchar_t* kVersion = L"1.23";
 static FILE* gLog = nullptr;
 static CRITICAL_SECTION gLogLock;
 static char* gBase = nullptr;
@@ -2154,10 +2154,55 @@ static void OpenMenu(void* pc) {
     __try { ((ToggleMenuFn)(gBase + A->toggleMenu))(pc); } __except (EXCEPTION_EXECUTE_HANDLER) { Log(L"CF.OpenMenu: excepción al abrir el menú"); }
 }
 static void SetTeamMap(const wchar_t* list);
-// Atiende «CF.<orden>»; devuelve false si no es una orden del mod (sigue su camino normal).
-static bool HandleCF(FStr* cmd, void* pc) {
+// 1.22: Enhanced Graphics. El singleton del mod manda «EG.Apply» en el cliente (nunca en un servidor dedicado) a los 10 s y a los 60 s;
+// el cargador aplica las variables de consola del perfil elegido en settings.ini ([EnhancedGraphics] Profile=Performance|Quality|Ultra|Off).
+// Las que el jugador ya fija en [SystemSettings] de su Engine.ini no se tocan. Valores: Performance, Quality, Ultra; nullptr = no se toca.
+struct EGVar { const wchar_t* name; const wchar_t* v[3]; };
+static const EGVar kEGVars[] = {
+    { L"r.Shadow.DistanceScale",   { L"0.75", L"1.0",  L"1.5"  } },
+    { L"r.Shadow.MaxResolution",   { nullptr, L"2048", L"4096" } },
+    { L"r.Shadow.CSM.MaxCascades", { nullptr, L"4",    L"4"    } },
+    { L"r.ViewDistanceScale",      { nullptr, L"1.5",  L"2.5"  } },
+    { L"foliage.LODDistanceScale", { nullptr, L"1.5",  L"2.5"  } },
+    { L"r.MaxAnisotropy",          { L"8",    L"16",   L"16"   } },
+    { L"r.Streaming.PoolSize",     { nullptr, nullptr, L"3000" } },
+    { L"r.Tonemapper.Sharpen",     { nullptr, L"0.4",  L"0.6"  } },   // nitidez (el antialiasing temporal suaviza el follaje)
+    { L"r.StaticMeshLODDistanceScale", { nullptr, L"0.85", L"0.7" } }, // < 1: cada LOD original se usa hasta más lejos (menos pop-in)
+    { L"r.GroundClutterRadius",    { nullptr, nullptr, L"30000" } },  // hierba hasta más lejos (el menú del juego llega a 20000)
+    { L"r.HBAO.Enable",            { nullptr, nullptr, L"1"    } },   // HBAO+ de NVIDIA: el juego lo trae apagado (usa el SSAO normal)
+};
+static volatile LONG gEGCalls = 0;
+static void EGApply(void* ctx, void* pc) {
+    if (!gExecOrig) return;   // servidor dedicado: no se dibuja nada
+    bool first = InterlockedIncrement(&gEGCalls) == 1;
+    wchar_t prof[32] = {};
+    GetPrivateProfileStringW(L"EnhancedGraphics", L"Profile", L"", prof, 32, gSettingsPath);
+    if (!prof[0]) { wcscpy_s(prof, L"Quality"); WritePrivateProfileStringW(L"EnhancedGraphics", L"Profile", prof, gSettingsPath); }
+    int idx = _wcsicmp(prof, L"Performance") == 0 ? 0 : _wcsicmp(prof, L"Quality") == 0 ? 1 : _wcsicmp(prof, L"Ultra") == 0 ? 2 :
+              _wcsicmp(prof, L"Off") == 0 ? -1 : -2;
+    if (idx == -2) { if (first) Log(L"Enhanced Graphics: perfil desconocido «%s» (Performance, Quality, Ultra u Off): no se cambia nada", prof); return; }
+    if (idx == -1) { if (first) Log(L"Enhanced Graphics: perfil Off: no se cambia ninguna variable"); return; }
+    wchar_t eng[MAX_PATH]; ExeDir(eng); wcscat_s(eng, L"\\..\\..\\Saved\\Config\\"); wcscat_s(eng, A->cfg); wcscat_s(eng, L"\\Engine.ini");
+    // KeepEngineIni=0: el jugador pide que el perfil mande aunque su Engine.ini fije la variable (por defecto 1: se respeta la suya)
+    bool keep = GetPrivateProfileIntW(L"EnhancedGraphics", L"KeepEngineIni", 1, gSettingsPath) != 0;
+    wchar_t done[1024] = L"", kept[1024] = L"";
+    for (const EGVar& v : kEGVars) {
+        const wchar_t* val = v.v[idx]; if (!val) continue;
+        wchar_t mine[64]; GetPrivateProfileStringW(L"SystemSettings", v.name, L"\x1", mine, 64, eng);
+        if (keep && mine[0] != 1) { if (first) { wcscat_s(kept, v.name); wcscat_s(kept, L"="); wcscat_s(kept, mine); wcscat_s(kept, L" "); } continue; }
+        wchar_t c[128]; swprintf_s(c, L"%s %s", v.name, val);
+        FStr f{ c, (int32_t)wcslen(c) + 1, (int32_t)wcslen(c) + 1 };
+        __try { gExecOrig(ctx, &f, pc); } __except (EXCEPTION_EXECUTE_HANDLER) { if (first) Log(L"Enhanced Graphics: excepción al aplicar %s", c); continue; }
+        if (first) { wcscat_s(done, c); wcscat_s(done, L"; "); }
+    }
+    if (first) Log(L"Enhanced Graphics: perfil %s; aplicadas: %s| respetadas de tu Engine.ini: %s", prof, done[0] ? done : L"ninguna ",
+                   !keep ? L"ninguna (KeepEngineIni=0)" : kept[0] ? kept : L"ninguna");
+}
+// Atiende «CF.<orden>» y «EG.Apply»; devuelve false si no es una orden de los mods (sigue su camino normal).
+static bool HandleCF(void* ctx, FStr* cmd, void* pc) {
     const wchar_t* s = nullptr;
     __try { if (cmd && cmd->Data && cmd->Num > 3) s = cmd->Data; } __except (EXCEPTION_EXECUTE_HANDLER) { s = nullptr; }
+    if (s && _wcsnicmp(s, L"EG.Apply", 8) == 0 && (s[8] == 0 || s[8] == L' ')) { EGApply(ctx, pc); return true; }
     if (s && _wcsnicmp(s, L"CF.", 3) == 0) {
         if (_wcsnicmp(s + 3, L"TeamMap", 7) == 0 && (s[10] == L' ' || s[10] == 0)) { SetTeamMap(s[10] ? s + 11 : L""); return true; }
         wchar_t key[64] = {}; int val = 0;
@@ -2175,7 +2220,7 @@ static bool HandleCF(FStr* cmd, void* pc) {
     return false;
 }
 static void HookExecCmd(void* ctx, FStr* cmd, void* pc) {
-    if (HandleCF(cmd, pc)) return;
+    if (HandleCF(ctx, cmd, pc)) return;
     gExecOrig(ctx, cmd, pc);
 }
 static bool PatchConsole() {
@@ -2264,7 +2309,7 @@ static bool HookLeafChar(char* self, int team) { int own = *(int*)(self - 0x414)
 
 // Servidor dedicado: su exec de ExecuteConsoleCommand lleva la función dentro. En «test r11, r11; jne» (r11 = jugador, la orden en
 // [rsp+0x20]) se salta a un puente que llama a HandleCF y, si era una orden del mod, sigue en la limpieza de la cadena.
-static bool ServerCF(FStr* cmd, void* pc) { return HandleCF(cmd, pc); }
+static bool ServerCF(FStr* cmd, void* pc) { return HandleCF(nullptr, cmd, pc); }
 static bool PatchServerConsole() {
     if (!A->execInline) return false;
     unsigned char* site = (unsigned char*)gBase + A->execInline;
@@ -2813,61 +2858,34 @@ static void InstallModPatches() {
     ToggleGroup(1, gPvPActive || !pvp);
     if (pvp) UseOwnRules();   // 1.16: también quita las que se cambian en caliente si PURE PvP ya no está activo
 }
-// 1.20: ralentización que no se quita (telaraña + ganchos). AddStatusValueModifier (juego 0x22DF50, servidor 0x2930A0) con
-// bResetExistingModifierDescriptionIndex busca el primer modificador de la lista del componente de estado con el mismo
-// StatusValueModifierDescriptionIndex y lo SOBRESCRIBE (juego 0x22E155, servidor 0x293237), sin mirar ni el estado ni el modo. Buff_Spideweb
-// (telaraña) pone SpeedMultiplier con bSetValue + bSetAdditionalValue (valor adicional = -0.6, que se vuelve a 0 al acabar) e índice 0;
-// Buff_Hook_SlowDown (gancho) lleva bResetExisting... con índice 0 y solo bSetValue: al sobrescribir el de la telaraña, el final que pone el
-// adicional a 0 ya no llega nunca y la criatura queda a -60 % para siempre (también domada) hasta que otra ralentización con adicional acaba.
-// Arreglo: antes de sobrescribir, si el modificador viejo era bSetValue + bSetAdditionalValue, su valor adicional
-// (juego +0xC9C, servidor +0xD64, por estado) vuelve a 0, como hace el tick cuando termina (juego 0x22ED6C, servidor 0x293D54).
-// 1.21 (probadores, servidor dedicado, 19-dic): la 1.20 solo cubría un sentido. Si la telaraña se vuelve a poner con la vía de refresco
-// del buff (juego/servidor: reinicio forzado) mientras corre el gancho, la telaraña sobrescribe el modificador del gancho (bSetValue sin
-// adicional). El tick, al acabar un modificador así, devuelve el estado a su máximo si StatusValueDefinitions[estado] lo pide (la velocidad
-// sí: juego 0x22ED75, servidor 0x293D5D); al sobrescribirlo ese paso se perdía y la velocidad se quedaba baja. Ahora, antes de sobrescribir
-// cualquier modificador bSetValue, se hace lo mismo que su final en el tick: con adicional → adicional a 0; sin adicional → valor al máximo
-// (si la definición lo pide). Se hace en C (StatusOverwriteFinish) desde un puente que guarda los registros.
-struct StatusOffs { DWORD cur, addv, maxA, maxB, f7flag, f7a, f7b, f7c; };
-static const StatusOffs kStatusGame = { 0xC50, 0xC9C, 0x164, 0x118, 0x13B2, 0x180, 0x134, 0xB30 };
-static const StatusOffs kStatusSrv  = { 0xD18, 0xD64, 0x22C, 0x1E0, 0x147A, 0x248, 0x1FC, 0xBF8 };
-static uint64_t gStatusDefsTest = 0;   // solo pruebas: tabla de definiciones falsa (sin motor)
-static volatile LONG gStatusFixCount = 0;
-static void StatusOverwriteFinish(char* comp, char* e) {
-    __try {
-        if (!comp || !e || !e[0x15]) return;
-        const int t = *(int*)e; if (t < 0 || t > 18) return;
-        const StatusOffs& o = (A == &kGame) ? kStatusGame : kStatusSrv;
-        if (e[0x16]) { *(float*)(comp + o.addv + t * 4) = 0.f; InterlockedIncrement(&gStatusFixCount); return; }
-        uint64_t tab = gStatusDefsTest;
-        if (!tab) { uint64_t g = Globals(); if (!g) return; tab = Q((void*)(g + 0x30)); if (!tab) tab = Q((void*)(g + 0x28)); }
-        if (!tab || !*(unsigned char*)(tab + (uint64_t)(t + 5) * 32)) return;
-        float mx = (t == 7 && !comp[o.f7flag]) ? (*(float*)(comp + o.f7a) + *(float*)(comp + o.f7b)) * *(float*)(comp + o.f7c)
-                                               : *(float*)(comp + o.maxA + t * 4) + *(float*)(comp + o.maxB + t * 4);
-        *(float*)(comp + o.cur + t * 4) = mx; InterlockedIncrement(&gStatusFixCount);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {}
-}
-static bool PatchStatusModReset() {
+// Ralentización de la telaraña (Buff_Spideweb). AddStatusValueModifier (juego 0x22DF50, servidor 0x2930A0) con
+// bResetExistingModifierDescriptionIndex busca el primer modificador del componente de estado con el mismo
+// StatusValueModifierDescriptionIndex (juego 0x22E020, servidor 0x293164) y lo SOBRESCRIBE, sin mirar el estado ni el modo. Casi todos
+// usan el índice 0, así que cualquier efecto con «reiniciar» (gancho, daño con aguante o sopor, etc.) pisaba la telaraña: en el juego
+// la criatura se quedaba a -60 % para siempre (el adicional ya no volvía a 0); la 1.20/1.21 lo terminaba en el acto, y la telaraña duraba
+// muy poco (2 s con la ballesta, poco en criaturas salvajes: informe de los probadores, 20-dic).
+// 1.23: solo se sobrescribe un modificador del MISMO estado y con los mismos bSetValue/bSetAdditionalValue (entonces el nuevo termina
+// igual que el viejo y no se pierde nada). Si no, el nuevo se añade aparte y cada uno dura lo suyo.
+static bool PatchStatusModMatch() {
     const bool game = (A == &kGame);
-    const DWORD site = game ? 0x22E155 : 0x293237;
-    static const unsigned char head[] = {
-        0x50, 0x51, 0x52, 0x41, 0x50, 0x41, 0x51, 0x41, 0x52, 0x41, 0x53, 0x9C,   // push rax rcx rdx r8 r9 r10 r11 / pushfq
-        0x48, 0x63, 0xC2, 0x48, 0xC1, 0xE0, 0x05, 0x4C, 0x01, 0xC8,               // rax = r9 + índice*32 (modificador que se va a sobrescribir)
-        0x48, 0x89, 0xC2, 0x48, 0x89, 0xD9,                                       // rdx = modificador, rcx = rbx (componente de estado)
-        0x49, 0x89, 0xE3, 0x48, 0x83, 0xE4, 0xF0, 0x48, 0x81, 0xEC, 0x90, 0, 0, 0, // r11 = rsp; pila alineada a 16; sub rsp, 90h
-        0x4C, 0x89, 0x9C, 0x24, 0x80, 0, 0, 0,                                    // mov [rsp+80h], r11
-        0xF3, 0x0F, 0x7F, 0x44, 0x24, 0x20, 0xF3, 0x0F, 0x7F, 0x4C, 0x24, 0x30, 0xF3, 0x0F, 0x7F, 0x54, 0x24, 0x40,   // xmm0-2
-        0xF3, 0x0F, 0x7F, 0x5C, 0x24, 0x50, 0xF3, 0x0F, 0x7F, 0x64, 0x24, 0x60, 0xF3, 0x0F, 0x7F, 0x6C, 0x24, 0x70,   // xmm3-5
-        0x48, 0xB8 };                                                             // mov rax, imm64 (StatusOverwriteFinish)
-    static const unsigned char tail[] = {
-        0xFF, 0xD0,                                                               // call rax
-        0xF3, 0x0F, 0x6F, 0x44, 0x24, 0x20, 0xF3, 0x0F, 0x6F, 0x4C, 0x24, 0x30, 0xF3, 0x0F, 0x6F, 0x54, 0x24, 0x40,
-        0xF3, 0x0F, 0x6F, 0x5C, 0x24, 0x50, 0xF3, 0x0F, 0x6F, 0x64, 0x24, 0x60, 0xF3, 0x0F, 0x6F, 0x6C, 0x24, 0x70,
-        0x48, 0x8B, 0xA4, 0x24, 0x80, 0, 0, 0,                                    // mov rsp, [rsp+80h]
-        0x9D, 0x41, 0x5B, 0x41, 0x5A, 0x41, 0x59, 0x41, 0x58, 0x5A, 0x59, 0x58 }; // popfq / pop r11 r10 r9 r8 rdx rcx rax
-    unsigned char pre[sizeof head + 8 + sizeof tail];
-    memcpy(pre, head, sizeof head); void* fn = (void*)&StatusOverwriteFinish; memcpy(pre + sizeof head, &fn, 8);
-    memcpy(pre + sizeof head + 8, tail, sizeof tail);
-    return Bridge(site, game ? "0f104424404" "88b7c2478" : "0f104424200f104c2430", 5, pre, sizeof pre);
+    const DWORD site = game ? 0x22E020 : 0x293164, over = game ? 0x22E155 : 0x293237;
+    const unsigned char sp = game ? 0x55 : 0x35;                                  // bSetValue/bSetAdditionalValue del nuevo en la pila
+    unsigned char exp[8] = { 0x39, 0x38, 0x0F, 0x84 }; int32_t je = (int32_t)(over - (site + 8)); memcpy(exp + 4, &je, 4);
+    unsigned char* s = (unsigned char*)gBase + site;
+    if (memcmp(s, exp, 8) != 0) { Log(L"  bytes inesperados en %X: no se toca", site); return false; }
+    unsigned char* t = AllocNear(s, 64); if (!t || llabs((long long)(t - (s + 5))) > 0x7FFF0000LL) return false;
+    unsigned char c[] = {
+        0x39, 0x38, 0x75, 0x17,                                                   // cmp [rax], edi (índice) / jne siguiente
+        0x39, 0x70, 0xE8, 0x75, 0x12,                                             // cmp [rax-18h], esi (estado) / jne siguiente
+        0x66, 0x44, 0x8B, 0x54, 0x24, sp,                                         // mov r10w, [rsp+sp] (bSetValue, bSetAdditionalValue del nuevo)
+        0x66, 0x44, 0x39, 0x50, 0xFD, 0x75, 0x05,                                 // cmp [rax-3], r10w / jne siguiente
+        0xE9, 0, 0, 0, 0,                                                         // jmp sobrescribir
+        0xE9, 0, 0, 0, 0 };                                                       // siguiente: jmp site+8
+    int32_t r1 = (int32_t)(((unsigned char*)gBase + over) - (t + 27)); memcpy(c + 23, &r1, 4);
+    int32_t r2 = (int32_t)((s + 8) - (t + 32)); memcpy(c + 28, &r2, 4);
+    memcpy(t, c, sizeof c);
+    unsigned char j[8] = { 0xE9, 0, 0, 0, 0, 0x0F, 0x1F, 0x00 }; int32_t rel = (int32_t)(t - (s + 5)); memcpy(j + 1, &rel, 4);
+    return WriteCode(s, j, 8);
 }
 
 static void ApplySessionMods(const wchar_t* why) {
@@ -2917,7 +2935,7 @@ static DWORD WINAPI Worker(LPVOID) {
     InstallModPatches();
     Log(L"PURE PvP %s", gPvPActive ? L"activo" : L"no activo");
     Log(L"objetos ligados al alma (cierre al morir o viajar): %s", PatchSoulBind() ? L"corregido" : L"NO");
-    Log(L"ralentización que se quedaba (telaraña + gancho): %s", PatchStatusModReset() ? L"corregida" : L"NO");
+    Log(L"ralentización de la telaraña: solo la pisa un efecto del mismo estado y tipo (dura lo suyo; sin quedarse pegada): %s", PatchStatusModMatch() ? L"sí" : L"NO");
     if (A == &kGame) Log(L"unión a servidores: lista de mods del servidor %s", PatchJoin() ? L"sí" : L"NO");
     StartSampler();
     return 0;
