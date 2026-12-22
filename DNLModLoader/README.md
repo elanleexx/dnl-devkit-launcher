@@ -498,3 +498,8 @@ Cada estación crea sus planos desde una lista fija de su plantilla (`DefaultInv
 - **`PvPDinoDecayPeriodMultiplier` (1.0).** Gancho en juego 0x28C340 / servidor 0x2F2B10. El periodo del juego ya incluye `PvEDinoDecayPeriodMultiplier`, también en PvP.
 - **Enchanted Garden.** `EnchantedGardenTimer` se sustituye en quien manda por un reparto Small → Medium → Large → Huge (hasta 10 unidades en el cubo siguiente) y el resto a parcelas al azar de la casa a 100 m (topes 5/3/2/1). Solo se resta lo que el destino recibe. «Pull All Items» en la rueda del Gardener (índice 0xCF40).
 - **Prueba** (`t125.inc`, y `rules.inc` y `t119.inc` adaptadas): juego y servidor, 0 fallos.
+
+## Versión 1.26 (22-dic-2026): recogida y jardín de PURE PvP (comprobada sin jugar; sin probar en juego)
+
+- **Recogida con `AlwaysAllowStructurePickup=False`.** El cliente ya no adivina la edad de cada pieza. El servidor manda a los jugadores de la casa, por el mismo canal que las reglas, la lista `DNLPVPK;<1 = lista nueva>;StructureID,segundos;...`, y el cliente solo ofrece «Pickup» en esas piezas. Un golpe la retira. Con un servidor anterior sigue el método de la 1.25.
+- **Enchanted Garden.** La fabricación nativa de los cubos solo avanza con el inventario abierto o jugadores cerca. Con PURE PvP v2.1 (`bCheckForAutoCraftBlueprints=False` en los cuatro inventarios) la hace el cargador en el servidor: comprueba la receta, espera su tiempo, quita los materiales y añade el abono. El abono sube al cubo siguiente; solo el último de la cadena alimenta parcelas. Nada desaparece sin destino.

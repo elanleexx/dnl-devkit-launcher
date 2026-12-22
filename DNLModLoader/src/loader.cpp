@@ -25,7 +25,7 @@
 #include <intrin.h>
 #include "version_exports.h"
 
-static const wchar_t* kVersion = L"1.25";
+static const wchar_t* kVersion = L"1.26";
 static FILE* gLog = nullptr;
 static CRITICAL_SECTION gLogLock;
 static char* gBase = nullptr;
@@ -574,12 +574,14 @@ static void PatchTowerLights() {
 // Generador y el Hub traen a 1. Si algo no cuadra no se toca nada.
 static bool gPvPStationsDone = false;
 static int gPropOffPos = -1;
+static int gSidOff = -1;   // 1.26: StructureID
 static int gPickOff = -1, gConsumeOff = -1, gDropB = -1; static unsigned char gDropM = 0;   // fase 3
 static void* gContainerClass = nullptr; static void* gStructClass = nullptr; static void* gTowerClass = nullptr;   // posición de Offset_Internal dentro de un UProperty
 static char* LoadObj(const wchar_t* path) {
     StaticLoadObjectFn load = (StaticLoadObjectFn)(gBase + A->staticLoadObject);
     return (char*)load(UObjectClass(), nullptr, path, nullptr, 0, nullptr, true);
 }
+static char* (*gGLoad)(const wchar_t*) = &LoadObj;   // las pruebas ponen aquí objetos falsos
 static char* FindProp(const wchar_t* cls, const wchar_t* prop) {
     wchar_t path[200];
     swprintf_s(path, L"/Script/DNL.%s:%s", cls, prop); char* p = LoadObj(path);
@@ -868,6 +870,8 @@ static void PatchPvPStations() {
     gStructClass = LoadObj(L"/Script/DNL.PrimalStructure");
     gTowerClass = LoadObj(L"/Script/DNL.PrimalStructure_ElementTower");   // 1.25: solo las Spell Tower se recogen siempre
     if (!gTowerClass) Log(L"recogida: no se encontró la clase de las Spell Tower: siguen la regla del tiempo");
+    if (char* sid = FindProp(L"PrimalStructure", L"StructureID")) { const int o = *(int*)(sid + gPropOffPos); if (o > 0x100 && o < 0x2000) gSidOff = o; }
+    Log(L"recogida: StructureID +0x%X", gSidOff);
     gPickOff = pickOff;   // al final: los ganchos de la fase 3 esperan a tenerlo todo
     Log(L"PURE PvP: ConsumesPrimalItem +0x%X; clase de contenedores %s", gConsumeOff, gContainerClass ? L"encontrada" : L"NO encontrada");
     Log(L"PURE PvP: PickupGivesItem +0x%X; bSupportsPinLocking +0x%X/%02X; bDropInventoryOnDestruction +0x%X/%02X; bIsLocked +0x%X/%02X",
@@ -907,25 +911,29 @@ static const PickAddrs kPickGame   = { 0x37F0B0, "488954241055415441564157488d6c
 static const PickAddrs kPickServer = { 0x3E39A0, "4889542410555641544157488d6c24c1", 16, 0x3E56F0, 0x3EBE70, 0x3DE770 };
 static const int kPickupIndex = 203;
 static ULONGLONG gPickupCooldownMs = 180000;
-struct DmgSlot { void* actor; ULONGLONG t; };
+struct DmgSlot { void* actor; ULONGLONG t; uint32_t id; };
+// 1.26: StructureID (número propio de cada pieza, replicado). Sirve para que servidor y jugador hablen de la misma pieza y para no confundir una
+// pieza nueva con otra ya destruida que ocupaba la misma memoria.
+static uint32_t StructId(void* s) { return s && gSidOff > 0 ? *(uint32_t*)((char*)s + gSidOff) : 0; }
 static const int kDmgSlots = 16384;
 static DmgSlot gDmg[kDmgSlots];
 static volatile LONG gDmgLogged = 0;
 static inline unsigned DmgHash(void* a) { return (unsigned)(((uint64_t)a >> 4) * 2654435761u) & (kDmgSlots - 1); }
 static void RecordDamage(void* actor) {
-    unsigned h = DmgHash(actor); ULONGLONG now = GetTickCount64(); int oldest = h; ULONGLONG ot = ~0ull;
+    unsigned h = DmgHash(actor); ULONGLONG now = GetTickCount64(); int oldest = h; ULONGLONG ot = ~0ull; const uint32_t id = StructId(actor);
     for (int i = 0; i < 8; ++i) {
         DmgSlot& d = gDmg[(h + i) & (kDmgSlots - 1)];
-        if (d.actor == actor || !d.actor) { d.actor = actor; d.t = now; return; }
+        if (d.actor == actor || !d.actor) { d.actor = actor; d.t = now; d.id = id; return; }
         if (d.t < ot) { ot = d.t; oldest = (h + i) & (kDmgSlots - 1); }
     }
-    gDmg[oldest].actor = actor; gDmg[oldest].t = now;
+    gDmg[oldest].actor = actor; gDmg[oldest].t = now; gDmg[oldest].id = id;
 }
-static ULONGLONG LastDamage(void* actor) {
+static ULONGLONG LastDamageId(void* actor, uint32_t id) {   // no lee la pieza: puede estar ya destruida
     unsigned h = DmgHash(actor);
-    for (int i = 0; i < 8; ++i) { DmgSlot& d = gDmg[(h + i) & (kDmgSlots - 1)]; if (d.actor == actor) return d.t; }
+    for (int i = 0; i < 8; ++i) { DmgSlot& d = gDmg[(h + i) & (kDmgSlots - 1)]; if (d.actor == actor) return d.id == id ? d.t : 0; }
     return 0;
 }
+static ULONGLONG LastDamage(void* actor) { return LastDamageId(actor, StructId(actor)); }
 static bool OnPickupCooldown(void* s, ULONGLONG* left = nullptr) {
     if (!gPickupCooldownMs) return false;
     ULONGLONG t = LastDamage(s); if (!t) return false;
@@ -953,6 +961,46 @@ static bool gAlwaysPickup = true; static double gPickupWindow = 30.0;
 // decide es siempre el servidor, con OriginalCreationTime.
 // También en la 1.25: «siempre se puede recoger» solo vale para las Spell Tower. El Heavy Cannon y las estructuras de Enchanted Garden traen
 // PickupGivesItem en su clase y se libraban de la regla del tiempo.
+// 1.26 (informe del 22-dic): en el equipo del jugador la pieza «nace» cada vez que entra en su zona (alejarse y volver, teletransporte, volver a
+// entrar al servidor), así que la opción salía sin servir y se quitaba en las piezas buenas. Ya no se adivina: el servidor manda a los jugadores de
+// la casa el StructureID de cada pieza que se puede recoger y los segundos que le quedan (canal de las reglas, texto DNLPVPK), también al entrar, y
+// avisa si deja de poderse (daño). El menú solo enseña «Pickup» en las piezas de esa lista. Con un servidor sin 1.26 sigue lo de la 1.25.
+static bool gPickChannel = false;
+struct PickId { uint32_t id; ULONGLONG until; };
+static const int kPickIds = 16384;
+static PickId gPickIds[kPickIds];
+static void PickClear() { memset(gPickIds, 0, sizeof gPickIds); }
+static void PickSet(uint32_t id, ULONGLONG until) {
+    if (!id) return;
+    unsigned h = (id * 2654435761u) & (kPickIds - 1); int free_ = -1; const ULONGLONG now = GetTickCount64();
+    for (int i = 0; i < 32; ++i) {
+        const int k = (h + i) & (kPickIds - 1); PickId& p = gPickIds[k];
+        if (p.id == id) { p.until = until; return; }
+        if (free_ < 0 && (!p.id || p.until <= now)) free_ = k;
+        if (!p.id) break;
+    }
+    if (free_ >= 0 && until) { gPickIds[free_].id = id; gPickIds[free_].until = until; }
+}
+static bool PickHas(uint32_t id) {
+    if (!id) return false;
+    unsigned h = (id * 2654435761u) & (kPickIds - 1);
+    for (int i = 0; i < 32; ++i) { PickId& p = gPickIds[(h + i) & (kPickIds - 1)]; if (p.id == id) return GetTickCount64() < p.until; if (!p.id) return false; }
+    return false;
+}
+static const wchar_t kPickTag[] = L"DNLPVPK;";
+static bool ParsePick(const wchar_t* t) {   // DNLPVPK;<1 = lista nueva>;id,segundos;id,segundos;...
+    const size_t n = wcslen(kPickTag); if (wcsncmp(t, kPickTag, n) != 0) return false;
+    t += n; if (*t != L'0' && *t != L'1') return false;
+    if (*t == L'1') PickClear();
+    gPickChannel = true; const ULONGLONG now = GetTickCount64();
+    if (t[1] != L';') return true;
+    for (t += 2; *t;) {
+        wchar_t* e; const unsigned long id = wcstoul(t, &e, 10); if (e == t || *e != L',') break;
+        const wchar_t* q = e + 1; const long sec = wcstol(q, &e, 10); if (e == q || *e != L';' || sec < 0 || sec > 86400) break;
+        PickSet((uint32_t)id, sec ? now + (ULONGLONG)sec * 1000 : 0); t = e + 1;
+    }
+    return true;
+}
 struct AgeEntry { char* s; double born; bool loaded; };
 static AgeEntry gAgeCache[256];
 static RawArray* LevelActors(void* tower);
@@ -971,6 +1019,7 @@ static bool LoadedWithBase(char* s, double born, int createdOff) {
 static bool IsSpellTower(void* s) { return gTowerClass && IsA(s, gTowerClass); }
 static bool PickupByAge(char* s) {
     if (gAlwaysPickup || IsSpellTower(s)) return true;
+    if (gPickChannel && *(unsigned char*)(s + A->roleOff) != 3) return PickHas(StructId(s));   // 1.26: lo que dice el servidor
     const int d = (A == &kGame) ? 0 : 0xC0;
     char* w = ((char* (*)(void*))(*(void***)s)[0xF0 / 8])(s); if (!w || !Readable(w + 0x9F8, 8)) return false;
     const bool authority = *(unsigned char*)(s + A->roleOff) == 3;
@@ -1607,7 +1656,7 @@ static void LoadOwnRules() {
     r.airships = AirshipsEnabled();
     CleanRules(r);
 }
-static void UseOwnRules() { LoadOwnRules(); gServerRules = false; SetRules(gOwnRules, L"propias"); }
+static void UseOwnRules() { LoadOwnRules(); gServerRules = false; gPickChannel = false; PickClear(); SetRules(gOwnRules, L"propias"); }
 static const wchar_t kRulesTag[] = L"DNLPVP1;";
 static int FormatRules(const PvPRules& r, wchar_t* out, int max) {
     return swprintf_s(out, max, L"%s%d;%d;%d;%d;%d;%d;%d;%d;%d;", kRulesTag, r.floors, r.floorHeight, r.turrets, r.noCollision, r.zones, r.always, r.window,
@@ -1621,12 +1670,18 @@ static bool ParseRules(const wchar_t* t, PvPRules& r) {
 }
 typedef void (*ExecFn)(char* self, char* stack, void* result);
 static ExecFn gAckOrig = nullptr, gMsgOrig = nullptr; static volatile LONG gRuleSends = 0;
+static void SendClientText(char* pc, wchar_t* t) {
+    FStr s; s.Data = t; s.Num = (int)wcslen(t) + 1; s.Max = s.Num;
+    ((void (*)(void*, const FStr*, uint64_t, float))(gBase + ((A == &kGame) ? 0x1B39F00 : 0x19770C0)))(pc, &s, 0, 0.f);
+}
+static void (*gSendText)(char*, wchar_t*) = &SendClientText;   // las pruebas ponen aquí la suya
+static void PickSendAll(char* pc);
 static void HookAckPossession(char* pc, char* stack, void* result) {   // en quien manda (servidor o partida alojada)
     gAckOrig(pc, stack, result);
     __try {
         if (!gPvPActive || gServerRules || !pc || *(unsigned char*)(pc + A->roleOff) != 3) return;
-        wchar_t t[96]; FStr s; s.Data = t; s.Num = FormatRules(gOwnRules, t, 96) + 1; s.Max = 96;
-        ((void (*)(void*, const FStr*, uint64_t, float))(gBase + ((A == &kGame) ? 0x1B39F00 : 0x19770C0)))(pc, &s, 0, 0.f);
+        wchar_t t[96]; FormatRules(gOwnRules, t, 96); gSendText(pc, t);
+        PickSendAll(pc);
         if (InterlockedIncrement(&gRuleSends) <= 20) Log(L"reglas enviadas a un jugador: %s", t);
     } __except (EXCEPTION_EXECUTE_HANDLER) { Log(L"reglas: error al enviarlas"); }
 }
@@ -1636,15 +1691,75 @@ static void HookClientMessage(char* pc, char* stack, void* result) {   // en el 
         // Llamada de red: sin código de Blueprint (+0x20) y con los parámetros en Locals (+0x28); el primero es el texto.
         if (pc && stack && !*(void**)(stack + 0x20)) {
             FStr* s = *(FStr**)(stack + 0x28); PvPRules r;
-            if (s && s->Data && s->Num > 8 && s->Num < 96 && s->Data[s->Num - 1] == 0 && wcsncmp(s->Data, L"DNLPVP", 6) == 0) {
+            if (s && s->Data && s->Num > 8 && s->Num < 2048 && s->Data[s->Num - 1] == 0 && wcsncmp(s->Data, L"DNLPVP", 6) == 0) {
                 mine = true;
-                if (*(unsigned char*)(pc + A->roleOff) != 3 && gPvPActive && ParseRules(s->Data, r)) {
+                if (*(unsigned char*)(pc + A->roleOff) != 3 && gPvPActive && ParsePick(s->Data)) {}
+                else if (*(unsigned char*)(pc + A->roleOff) != 3 && gPvPActive && ParseRules(s->Data, r)) {
                     static PvPRules last; if (!gServerRules || memcmp(&last, &r, sizeof r) != 0) { gServerRules = true; last = r; SetRules(r, L"del servidor"); }
                 }
             }
         }
     } __except (EXCEPTION_EXECUTE_HANDLER) { Log(L"reglas: error al leer las del servidor"); }
     if (!mine) gMsgOrig(pc, stack, result);
+}
+// 1.26: en quien manda. Cada segundo mira las piezas nuevas (las últimas de la lista de actores; cada 10 s, todas) y envía a los jugadores de esa casa
+// su StructureID y los segundos que le quedan. Las torres (se recogen siempre) no hacen falta en la lista.
+struct PickPiece { char* s; uint32_t id; int team; ULONGLONG until; bool sent, dmg; };
+static PickPiece gPickPieces[4096]; static int gPickN = 0; static volatile LONG gPickSendLogs = 0;
+static RawArray* gMainActs = nullptr; static void* gMainWorld = nullptr;   // actores del nivel persistente (los que se crean en partida)
+static void* gPcClass = nullptr;
+struct PickMsg {
+    wchar_t t[1000]; int n = 0, items = 0; char* pc; bool reset;
+    PickMsg(char* p, bool r) : pc(p), reset(r) { Head(); }
+    void Head() { n = swprintf_s(t, L"%s%d;", kPickTag, reset ? 1 : 0); items = 0; reset = false; }
+    void Add(uint32_t id, int sec) { if (n > 970) Flush(); n += swprintf_s(t + n, 1000 - n, L"%u,%d;", id, sec); ++items; }
+    void Flush() { gSendText(pc, t); Head(); }
+};
+static int PickLeft(const PickPiece& p) { const ULONGLONG now = GetTickCount64(); return p.dmg || p.until <= now ? 0 : (int)min((p.until - now) / 1000, 86400ull); }
+static void PickSendAll(char* pc) {
+    if (gAlwaysPickup || gSidOff <= 0) return;
+    const int team = *(int*)(pc + A->teamOff); PickMsg m(pc, true);
+    for (int i = 0; i < gPickN; ++i) if (gPickPieces[i].team == team && team >= 50000) { const int left = PickLeft(gPickPieces[i]); if (left > 0) m.Add(gPickPieces[i].id, left); }
+    m.Flush();
+}
+static void PickScan(RawArray* acts, int from) {
+    const ULONGLONG now = GetTickCount64();
+    for (int i = acts->Num - 1; i >= from; --i) {
+        char* a = ((char**)acts->Data)[i]; if (!a || (*(uint32_t*)(a + 8) & 0x20000000)) continue;
+        const int team = *(int*)(a + A->teamOff); if (team < 50000 || !gStructClass) continue;
+        if (*(double*)(a + 0x238 + ((A == &kGame) ? 0 : 0xC0)) <= 0.0 || !IsA(a, gStructClass) || IsSpellTower(a)) continue;
+        const uint32_t id = StructId(a); if (!id || !PickupByAge(a)) continue;
+        bool known = false; for (int k = gPickN - 1; k >= 0 && !known; --k) known = gPickPieces[k].id == id;
+        if (known || gPickN >= 4096) continue;
+        char* w = (char*)gMainWorld; const double left = gPickupWindow - (*(double*)(w + 0x9F8) - *(double*)(a + 0x238 + ((A == &kGame) ? 0 : 0xC0)));
+        PickPiece& p = gPickPieces[gPickN++]; p.s = a; p.id = id; p.team = team; p.until = now + (ULONGLONG)(max(left, 0.0) * 1000.0); p.sent = false; p.dmg = false;
+    }
+}
+static void PickPass() {
+    if (gAlwaysPickup || gSidOff <= 0 || gPickOff < 0 || !gMainActs || !gMainWorld) return;
+    static int round = 0; const bool all = (round++ % 10) == 0; const ULONGLONG now = GetTickCount64();
+    int n = 0; for (int i = 0; i < gPickN; ++i) if (gPickPieces[i].until > now) gPickPieces[n++] = gPickPieces[i];
+    gPickN = n;
+    PickScan(gMainActs, all ? 0 : max(gMainActs->Num - 3000, 0));
+    bool news = false;
+    for (int i = 0; i < gPickN; ++i) {
+        PickPiece& p = gPickPieces[i]; const ULONGLONG t = gPickupCooldownMs ? LastDamageId(p.s, p.id) : 0; const bool dmg = t && now - t < gPickupCooldownMs;
+        if (dmg != p.dmg) { p.dmg = dmg; p.sent = false; } if (!p.sent) news = true;
+    }
+    if (!news) return;
+    if (!gPcClass) gPcClass = gGLoad(L"/Script/DNL.ShooterPlayerController"); if (!gPcClass) return;
+    static void* cls[2] = {}; int msgs = 0, items = 0;   // última clase que es / no es un jugador: evita recorrer la herencia de cada actor
+    for (int i = 0; i < gMainActs->Num; ++i) {
+        char* a = ((char**)gMainActs->Data)[i]; if (!a || (*(uint32_t*)(a + 8) & 0x20000000)) continue;
+        const int team = *(int*)(a + A->teamOff); if (team < 50000) continue;
+        void* c = *(void**)(a + 0x10); if (c == cls[1]) continue;
+        if (c != cls[0]) { if (IsA(a, gPcClass)) cls[0] = c; else { cls[1] = c; continue; } }
+        PickMsg m(a, false);
+        for (int k = 0; k < gPickN; ++k) if (!gPickPieces[k].sent && gPickPieces[k].team == team) m.Add(gPickPieces[k].id, PickLeft(gPickPieces[k]));
+        if (m.items) { items += m.items; ++msgs; m.Flush(); }
+    }
+    for (int k = 0; k < gPickN; ++k) gPickPieces[k].sent = true;
+    if (msgs && InterlockedIncrement(&gPickSendLogs) <= 30) Log(L"recogida: %d avisos de piezas a %d jugadores (%d piezas en plazo)", items, msgs, gPickN);
 }
 static void PatchRuleSync() {
     const bool g = (A == &kGame); unsigned char w[24]; int n = HexToBytes("4c8bdc49895b084d894318574883ec4033c0488bf9", w);
@@ -2715,15 +2830,23 @@ static void CountPooledTemplate(void* psc) {
 // aceptado: con la parcela llena, el abono desaparecía. Además no había traspaso entre cubos. En quien manda (servidor o partida alojada) esta
 // función sustituye a ese reparto: Small -> Medium -> Large -> Huge (Essence of Life), y lo que sobra, a parcelas al azar de la misma casa a 100 m.
 // Nunca se resta nada que el destino no haya recibido. Sin este cargador sigue funcionando el reparto original.
+// 1.26 (informe del 22-dic): la fabricación automática del juego solo avanza mientras el inventario «late» (el cubo activo y con jugadores cerca), y
+// en ese hueco se quedaba parada, tardaba de más o gastaba sin orden. Ahora la lleva también el cargador, en quien manda, en los cubos cuyo inventario
+// trae bCheckForAutoCraftBlueprints = False (mod v2.1): lee la receta y el tiempo del plano automático de cada cubo, espera ese tiempo
+// (dividido por CraftingItemSpeed, el FertilizerCraftingSpeed del mod) mientras estén los materiales, y entonces añade 1 abono y quita justo los
+// materiales. No depende de que haya jugadores cerca. Reparto: si hay un cubo del nivel siguiente al alcance, el abono sube (hasta 50 en él) y lo
+// demás se queda; solo el último cubo de la cadena alimenta parcelas. Sin destino, el abono se queda en el cubo.
 static const wchar_t* const kGardenBin[4] = { L"DAL_CompostBin_EnchantedSmall_C", L"DAL_CompostBin_EnchantedMedium_C", L"DAL_CompostBin_Enchanted_C", L"DAL_CompostBin_Enchanted_Huge_C" };
 static const wchar_t* const kGardenDir[4] = { L"GSmallCompost/DAL_CompostBin_EnchantedSmall", L"GMediumCompost/DAL_CompostBin_EnchantedMedium", L"GLargeCompost/DAL_CompostBin_Enchanted", L"GHugeCompost/DAL_CompostBin_Enchanted_Huge" };
 static const wchar_t* const kGardenFert[4] = { L"Small", L"Medium", L"Large", L"Huge" };
 static const int kGardenPlotMax[4] = { 5, 3, 2, 1 };   // unidades de cada abono que se dejan en una parcela
-static const int kGardenFeed = 10;                      // unidades que se guardan en el cubo siguiente (2 fabricaciones)
+static const int kGardenFeed = 50;                      // unidades que se guardan en el cubo siguiente
+static const wchar_t* const kGardenAuto[4] = { L"GSmallCompost/DAL_PrimalItemConsumable_Fertilizer_Small_AutoCraft", L"GMediumCompost/DAL_PrimalItemConsumable_Fertilizer_Medium_Autocraft",
+    L"GLargeCompost/DAL_PrimalItemConsumable_Fertilizer_Large_AutoCraft", L"GHugeCompost/DAL_PrimalItemConsumable_Fertilizer_Huge_AutoCraft" };
+static int gGReqs = -1, gGTime = -1, gGSpeed = -1, gGAutoB = -1; static unsigned char gGAutoM = 0;
 static const float kGardenRange = 10000.f;
 static int gGInv = -1, gGItems = -1; static char *gGPlot = nullptr, *gGVisual = nullptr, *gGQty = nullptr, *gGInc = nullptr, *gGMax = nullptr;
 static bool gGardenInit = false, gGardenOk = false; static volatile LONG gGardenLogs = 0;
-static char* (*gGLoad)(const wchar_t*) = &LoadObj;   // las pruebas ponen aquí objetos falsos
 static void CallFn(void* obj, void* fn, void* params) { ((ProcEventFn)(*(void***)obj)[0x1C8 / 8])(obj, fn, params); }
 static bool ParamAt(const wchar_t* fn, const wchar_t* name, int off) {
     wchar_t p[200]; swprintf_s(p, L"/Script/DNL.PrimalInventoryComponent:%s.%s", fn, name); char* o = LoadObj(p);
@@ -2743,15 +2866,20 @@ static bool GardenInit() {
     gGMax = LoadObj(L"/Script/DNL.PrimalInventoryComponent:GetMaxInventoryItems");
     gGardenOk = gGInv > 0 && gGItems > 0 && gGPlot && gGQty && gGInc && gGMax && ParamAt(L"GetItemTemplateQuantity", L"ReturnValue", 20) &&
         ParamAt(L"BPIncrementItemTemplateQuantity", L"ReturnValue", 20) && ParamAt(L"GetMaxInventoryItems", L"ReturnValue", 4);
+    char* rq = FindProp(L"PrimalItem", L"BaseCraftingResourceRequirements"); char* tm = FindProp(L"PrimalItem", L"BlueprintTimeToCraft");
+    char* sp = FindProp(L"PrimalInventoryComponent", L"CraftingItemSpeed");
+    if (rq && tm && sp && BoolBit(L"PrimalInventoryComponent", L"bCheckForAutoCraftBlueprints", gGAutoB, gGAutoM)) {
+        gGReqs = *(int*)(rq + gPropOffPos); gGTime = *(int*)(tm + gPropOffPos); gGSpeed = *(int*)(sp + gPropOffPos); } else gGAutoB = -1;
+    Log(L"jardín: fabricación del cargador %s (receta +0x%X, tiempo +0x%X, velocidad +0x%X, bit +0x%X/%02X)", gGAutoB > 0 ? L"disponible" : L"NO disponible", gGReqs, gGTime, gGSpeed, gGAutoB, gGAutoM);
     Log(L"jardín: reparto en cadena %s (inventario +0x%X, objetos +0x%X)", gGardenOk ? L"activo" : L"NO disponible: sigue el del mod original", gGInv, gGItems);
     return gGardenOk;
 }
-static int GQty(char* inv, char* cls) {
-    struct { char* cls; void* ignore; bool noBp, craft, exact; char pad; int ret; } p = { cls, nullptr, true, false, true, 0, 0 };
+static int GQty(char* inv, char* cls, bool exact = true) {
+    struct { char* cls; void* ignore; bool noBp, craft, exact; char pad; int ret; } p = { cls, nullptr, true, false, exact, 0, 0 };
     static_assert(offsetof(decltype(p), ret) == 20, "parámetros"); CallFn(inv, gGQty, &p); return p.ret;
 }
-static void GInc(char* inv, char* cls, int n) {
-    struct { char* cls; int n; bool rep, bp, exact, a, b, c; short pad; int ret; } p = { cls, n, true, false, true, false, false, false, 0, 0 };
+static void GInc(char* inv, char* cls, int n, bool exact = true) {
+    struct { char* cls; int n; bool rep, bp, exact, a, b, c; short pad; int ret; } p = { cls, n, true, false, exact, false, false, false, 0, 0 };
     static_assert(offsetof(decltype(p), ret) == 20, "parámetros"); CallFn(inv, gGInc, &p);
 }
 static bool GRoom(char* inv) { struct { bool x; char pad[3]; int ret; } p = {}; CallFn(inv, gGMax, &p); return ((RawArray*)(inv + gGItems))->Num < p.ret; }
@@ -2794,35 +2922,82 @@ static void GardenFx(int tier, GNode& bin, float (*to)[3], int n) {   // las bol
     struct { float a[3], b[3]; void* data; int num, max; } p = { { bin.p[0], bin.p[1], bin.p[2] }, { 0, 0, 0 }, to, n, n };
     static_assert(offsetof(decltype(p), data) == 24, "parámetros"); CallFn(bin.actor, fn, &p);
 }
-static void GardenPass(char* any) {
-    RawArray* acts = LevelActors(any); if (!acts) return;
+struct GReq { float n; int pad; char* cls; bool exact; char pad2[7]; }; static_assert(sizeof(GReq) == 0x18, "requisito");
+struct GProg { char* actor; char* inv; double ms; ULONGLONG seen; };
+static GProg gGProg[1024];
+static GProg* GardenProg(const GNode& b, ULONGLONG now) {
+    unsigned h = (unsigned)(((uintptr_t)b.actor >> 4) * 2654435761u) & 1023; GProg* old = nullptr;
+    for (int i = 0; i < 64; ++i) {
+        GProg& p = gGProg[(h + i) & 1023];
+        if (p.actor == b.actor) { if (p.inv != b.inv || now - p.seen > 60000) p.ms = 0; p.inv = b.inv; return &p; }
+        if (!old && (!p.actor || now - p.seen > 60000)) old = &p;
+        if (!p.actor) break;
+    }
+    if (old) { old->actor = b.actor; old->inv = b.inv; old->ms = 0; }
+    return old;
+}
+static int GardenHave(GNode& bin, GReq* r, int n) {   // cuántas veces alcanza
+    int best = 1 << 20;
+    for (int i = 0; i < n; ++i) { const int need = (int)(r[i].n + 0.5f); if (need <= 0 || !r[i].cls) continue; best = min(best, GQty(bin.inv, r[i].cls, r[i].exact) / need); }
+    return best == 1 << 20 ? 0 : best;
+}
+static int GardenCraft(int t, GNode& bin, char* fert, ULONGLONG now, double dt) {
+    if (gGAutoB <= 0 || (bin.inv[gGAutoB] & gGAutoM)) return 0;   // mod anterior: fabrica el juego
+    wchar_t path[260]; const wchar_t* nm = wcsrchr(kGardenAuto[t], L'/') + 1; swprintf_s(path, L"/Game/Mods/-441087602/%s.Default__%s_C", kGardenAuto[t], nm);
+    char* cdo = gGLoad(path); if (!cdo) { static bool once = false; if (!once) { once = true; Log(L"jardín: falta %s", path); } return 0; }
+    RawArray* rq = (RawArray*)(cdo + gGReqs); if (rq->Num <= 0 || rq->Num > 16 || !rq->Data) return 0;
+    GReq* r = (GReq*)rq->Data; const double base = *(float*)(cdo + gGTime), sp = *(float*)(bin.inv + gGSpeed);
+    const double need = max(base > 0 ? base : 60.0, 1.0) * 1000.0 / (sp > 0 && sp < 1e7 ? sp : 1.0);
+    GProg* p = GardenProg(bin, now); if (!p) return 0;
+    p->seen = now; int have = GardenHave(bin, r, rq->Num);
+    if (have <= 0) { p->ms = 0; return 0; }
+    p->ms += dt; int made = 0;
+    while (p->ms >= need && have > 0 && made < 200) {
+        const int before = GQty(bin.inv, fert); if (!GRoom(bin.inv)) { p->ms = need; break; }   // lleno: espera sin gastar nada
+        GInc(bin.inv, fert, 1); if (GQty(bin.inv, fert) <= before) { p->ms = need; break; }
+        for (int i = 0; i < rq->Num; ++i) {
+            const int k = (int)(r[i].n + 0.5f); if (k <= 0 || !r[i].cls) continue;
+            const int q = GQty(bin.inv, r[i].cls, r[i].exact); GInc(bin.inv, r[i].cls, -k, r[i].exact);
+            const int after = GQty(bin.inv, r[i].cls, r[i].exact);
+            if (after != q - k && InterlockedIncrement(&gGardenLogs) <= 60) Log(L"jardín: el material %d del cubo %s pasó de %d a %d (se esperaba -%d)", i, kGardenFert[t], q, after, k);
+        }
+        p->ms -= need; ++made; --have;
+    }
+    if (!have) p->ms = 0;
+    return made;
+}
+static void GardenPass(char* any, RawArray* acts = nullptr, double dt = 0) {
+    if (!acts) acts = LevelActors(any); if (!acts) return;
+    const ULONGLONG now = GetTickCount64();
     gGPlotN = 0; for (int& n : gGBinN) n = 0;
     static int passes = 0; if (++passes % 200 == 0) memset(gGKind, 0, sizeof gGKind);   // cada 10 min: por si una clase se descargó
     for (int i = 0; i < acts->Num; ++i) {
         char* a = ((char**)acts->Data)[i]; if (!a || (*(uint32_t*)(a + 8) & 0x20000000)) continue;
         const int team = *(int*)(a + A->teamOff); if (team < 50000) continue;
-        const int k = GardenKind(a); if (k < 2) continue;
+        const int k = GardenKind(a); if (k < 2 || *(unsigned char*)(a + A->roleOff) != 3) continue;
         GNode n; n.actor = a; n.team = team; n.inv = *(char**)(a + gGInv); if (!n.inv || !TowerLoc(a, n.p)) continue;
         if (k == 6) { if (gGPlotN < 4096) gGPlots[gGPlotN++] = n; } else if (gGBinN[k - 2] < 256) gGBins[k - 2][gGBinN[k - 2]++] = n;
     }
-    int up = 0, plots = 0;
+    int up = 0, plots = 0, made = 0;
     for (int t = 0; t < 4; ++t) {
         if (!gGBinN[t]) continue;
         wchar_t path[260]; swprintf_s(path, L"/Game/Mods/DarkAndLight/PrimalEarth/CoreBlueprints/Items/Consumables/DAL_PrimalItemConsumable_Fertilizer_%s.DAL_PrimalItemConsumable_Fertilizer_%s_C", kGardenFert[t], kGardenFert[t]);
         char* fert = gGLoad(path); if (!fert) continue;
         for (int i = 0; i < gGBinN[t]; ++i) {
-            GNode& bin = gGBins[t][i]; int left = GQty(bin.inv, fert); if (left <= 0) continue;
-            float to[16][3]; int nTo = 0;
+            GNode& bin = gGBins[t][i]; made += GardenCraft(t, bin, fert, now, dt);
+            int left = GQty(bin.inv, fert); if (left <= 0) continue;
+            float to[16][3]; int nTo = 0; bool higher = false;
             if (t < 3 && gGBinN[t + 1]) {
                 const int m = gGBinN[t + 1], r = rand() % m;
                 for (int j = 0; j < m && left > 0; ++j) {
                     GNode& next = gGBins[t + 1][(r + j) % m]; if (!GNear(bin, next)) continue;
-                    const int need = kGardenFeed - GQty(next.inv, fert); if (need <= 0) continue;
+                    higher = true; const int need = kGardenFeed - GQty(next.inv, fert); if (need <= 0) continue;
                     const int got = GMove(bin.inv, next.inv, fert, need < left ? need : left); left -= got; up += got;
                     if (got && nTo < 16) memcpy(to[nTo++], next.p, 12);
                 }
             }
-            if (gGPlotN) {
+            for (int u = t + 2; u < 4 && !higher; ++u) for (int j = 0; j < gGBinN[u] && !higher; ++j) higher = GNear(bin, gGBins[u][j]);   // falta un cubo intermedio
+            if (gGPlotN && !higher) {
                 const int r = (rand() * 32768 + rand()) % gGPlotN; int tries = 0;
                 for (int j = 0; j < gGPlotN && left > 0 && tries < 24; ++j) {
                     GNode& plot = gGPlots[(r + j) % gGPlotN]; if (!GNear(bin, plot)) continue;
@@ -2834,16 +3009,28 @@ static void GardenPass(char* any) {
             if (nTo) GardenFx(t, bin, to, nTo);
         }
     }
-    if ((up || plots) && InterlockedIncrement(&gGardenLogs) <= 40)
-        Log(L"jardín: %d a otro cubo, %d a parcelas (cubos %d/%d/%d/%d, parcelas %d)", up, plots, gGBinN[0], gGBinN[1], gGBinN[2], gGBinN[3], gGPlotN);
+    if ((made || up || plots) && InterlockedIncrement(&gGardenLogs) <= 60)
+        Log(L"jardín: %d fabricados, %d a otro cubo, %d a parcelas (cubos %d/%d/%d/%d, parcelas %d)", up, plots, gGBinN[0], gGBinN[1], gGBinN[2], gGBinN[3], gGPlotN);
+}
+// 1.26: el reparto ya no depende del temporizador de los cubos (se para sin jugadores cerca). Cualquier evento de un actor de jugador (equipo >= 50000,
+// siempre en el nivel persistente) recuerda la lista de actores de ese mundo, y con cualquier evento se hace una pasada cada 3 s (piezas: cada 1 s).
+static void MainTick(char* self) {
+    static ULONGLONG lastG = 0, lastP = 0, lastL = 0; const ULONGLONG now = GetTickCount64();
+    if (gServerRules) return;   // jugador unido a un servidor: manda él
+    if (now - lastL >= 1000 && *(int*)(self + A->teamOff) >= 50000 && *(unsigned char*)(self + A->roleOff) == 3) {
+        RawArray* l = LevelActors(self); void* w = ActorWorld(self);
+        if (l && w) { if (w != gMainWorld) { gPickN = 0; Log(L"PURE PvP: mundo de la partida %p (%d actores)", w, l->Num); } gMainActs = l; gMainWorld = w; lastL = now; }
+    }
+    if (!gMainActs || (now - lastP < 1000 && now - lastG < 3000)) return;
+    if (ActorWorld(self) != gMainWorld) { if (now - lastL > 30000) { gMainActs = nullptr; gMainWorld = nullptr; gPickN = 0; } return; }
+    if (now - lastP >= 1000) { lastP = now; PickPass(); }
+    if (now - lastG >= 3000 && GardenInit()) { const double dt = lastG ? (double)min(now - lastG, 30000ull) : 0; lastG = now; GardenPass(self, gMainActs, dt); }
 }
 // true = este reparto sustituye al del cubo
 static bool GardenTimer(char* self) {
     if (!gPvPActive || *(unsigned char*)(self + A->roleOff) != 3 || GardenKind(self) < 2 || GardenKind(self) > 5) return false;
     if (!GardenInit()) return false;
-    static ULONGLONG last = 0; const ULONGLONG now = GetTickCount64();
-    if (now - last < 2800) return true;   // una pasada cada 3 s para todos los cubos
-    last = now; GardenPass(self); return true;
+    return true;   // 1.26: el reparto lo hace MainTick; aquí solo se evita el original
 }
 static void GardenPullAll(char* gardener, char* pc) {
     if (*(unsigned char*)(gardener + A->roleOff) != 3 || !pc) return;
@@ -2856,6 +3043,7 @@ static void GardenPullAll(char* gardener, char* pc) {
 static void HookProcessEvent(void* self, void* func, void* params) {
     if (gPvPActive && func && self) {
         bool done = false;
+        __try { MainTick((char*)self); } __except (EXCEPTION_EXECUTE_HANDLER) { gMainActs = nullptr; gMainWorld = nullptr; if (InterlockedIncrement(&gGardenLogs) <= 60) Log(L"PURE PvP: error en la pasada periódica"); }
         __try { done = FuncKind(func) == 6 && GardenTimer((char*)self); } __except (EXCEPTION_EXECUTE_HANDLER) { if (InterlockedIncrement(&gGardenLogs) <= 40) Log(L"jardín: error en el reparto"); done = true; }
         if (done) return;
     }
