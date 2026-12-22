@@ -503,3 +503,9 @@ Cada estación crea sus planos desde una lista fija de su plantilla (`DefaultInv
 
 - **Recogida con `AlwaysAllowStructurePickup=False`.** El cliente ya no adivina la edad de cada pieza. El servidor manda a los jugadores de la casa, por el mismo canal que las reglas, la lista `DNLPVPK;<1 = lista nueva>;StructureID,segundos;...`, y el cliente solo ofrece «Pickup» en esas piezas. Un golpe la retira. Con un servidor anterior sigue el método de la 1.25.
 - **Enchanted Garden.** La fabricación nativa de los cubos solo avanza con el inventario abierto o jugadores cerca. Con PURE PvP v2.1 (`bCheckForAutoCraftBlueprints=False` en los cuatro inventarios) la hace el cargador en el servidor: comprueba la receta, espera su tiempo, quita los materiales y añade el abono. El abono sube al cubo siguiente; solo el último de la cadena alimenta parcelas. Nada desaparece sin destino.
+
+## Versión 1.27 (22-dic-2026): jardín de PURE PvP (comprobada sin motor; sin probar en juego)
+
+- **El jardín no arrancaba.** `BPIncrementItemTemplateQuantity` tiene `UseSpecificItem` (+24) y `bDontExceedMaxItems` (+32), y `ReturnValue` está en +36, no en +20. La comprobación fallaba y todo el sistema del jardín se quedaba apagado. Ahora se comprueban siete desplazamientos por nombre.
+- **Fabricación.** Vuelve la del juego, con su barra: el cargador activa `bCheckForAutoCraftBlueprints` en cada cubo. Solo fabrica él si el juego se para (cola vacía, o vencida hace más de 15 s).
+- **Barra de los cubos en servidor.** `GetCraftingPercent` divide entre `CraftingItemSpeed`, que el mod solo cambia en el servidor. Las reglas del servidor llevan un décimo valor (`FertilizerCraftingSpeed`), que se aplica en `GetCraftingSpeed`. Es compatible con cargadores anteriores.

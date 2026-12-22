@@ -25,7 +25,7 @@
 #include <intrin.h>
 #include "version_exports.h"
 
-static const wchar_t* kVersion = L"1.26";
+static const wchar_t* kVersion = L"1.27";
 static FILE* gLog = nullptr;
 static CRITICAL_SECTION gLogLock;
 static char* gBase = nullptr;
@@ -1620,8 +1620,9 @@ static void PatchPvPSettings() {
 // servidor envía sus valores a cada jugador y mandan mientras dura la conexión; al volver a una partida propia se recuperan los del .ini.
 // Envío: APlayerController::ClientMessage (función de red del motor), cada vez que el jugador toma control de un personaje
 // (ServerAcknowledgePossession, que también ocurre al entrar). Un jugador sin este cargador solo ve una línea en la consola.
-struct PvPRules { int floors, floorHeight, turrets, noCollision, zones, always, window, airships; float enemy; };
+struct PvPRules { int floors, floorHeight, turrets, noCollision, zones, always, window, airships; float enemy; float garden; };   // garden (1.27): FertilizerCraftingSpeed; 0 = el servidor no lo envía
 static PvPRules gOwnRules; static bool gOwnLoaded = false, gServerRules = false;
+static volatile float gGardenSpeed = 0.f;   // 1.27: la del servidor al que se está unido; 0 = sin cambio
 static void PvPApplyAirships(int on) {
     if (gAirships == on) return;
     gAirships = on; if (gPvPActive) PvPMoveCannon(L"reglas del servidor");   // este texto no empieza por «tras»: solo busca, no carga
@@ -1631,6 +1632,8 @@ static void SetRules(const PvPRules& r, const wchar_t* why) {
     gAlwaysPickup = r.always != 0; gPickupWindow = r.window; gEnemyMul = gPvPActive ? r.enemy : 1.f;
     SetCollisionCheck(!(gPvPActive && r.noCollision));
     PvPApplyAirships(r.airships ? 1 : 0);
+    gGardenSpeed = gServerRules ? r.garden : 0.f;
+    if (gServerRules && gPvPActive) Log(L"jardín: velocidad del servidor x%.2f", r.garden);
     if (gPvPActive) Log(L"reglas (%s): bAllowPlatformSaddleMultiFloors=%d PlatformSaddleFloorHeight=%d OverrideStructurePlatformPrevention=%d bDisableStructurePlacementCollision=%d "
         L"EnableExtraStructurePreventionVolumes=%d AlwaysAllowStructurePickup=%d StructurePickupTimeAfterPlacement=%d EnemyStructureBuildDistanceMultiplier=%.2f EnableAirships=%d",
         why, r.floors, r.floorHeight, r.turrets, r.noCollision, r.zones, r.always, r.window, r.enemy, r.airships);
@@ -1640,6 +1643,7 @@ static bool CleanRules(PvPRules& r) {   // nada de lo que llegue de fuera se usa
     if (r.floorHeight < 0 || r.floorHeight > 100000) r.floorHeight = 0;
     if (r.window < 0) r.window = 0; if (r.window > 86400) r.window = 86400;
     if (!(r.enemy > 0.f)) r.enemy = 1.f; if (r.enemy > 10.f) r.enemy = 10.f;
+    if (!(r.garden >= 1.f)) r.garden = 0.f; if (r.garden > 10000.f) r.garden = 10000.f;
     return true;
 }
 static void LoadOwnRules() {
@@ -1654,19 +1658,22 @@ static void LoadOwnRules() {
     PvPSetting(L"StructurePickupTimeAfterPlacement", L"30", v, 32); r.window = (int)(_wtof(v) + 0.5);
     PvPSetting(L"EnemyStructureBuildDistanceMultiplier", L"2.0", v, 32); r.enemy = (float)_wtof(v);
     r.airships = AirshipsEnabled();
+    wchar_t dir[MAX_PATH], ini[MAX_PATH]; ExeDir(dir); swprintf_s(ini, L"%s\\..\\..\\Saved\\Config\\%s\\GameUserSettings.ini", dir, A->cfg);
+    GetPrivateProfileStringW(L"EnchantedGarden", L"FertilizerCraftingSpeed", L"1", v, 32, ini); r.garden = (float)_wtof(v);
+    if (!(r.garden >= 1.f)) r.garden = 1.f;   // los mismos límites que pone el mod (1 a 10000)
     CleanRules(r);
 }
 static void UseOwnRules() { LoadOwnRules(); gServerRules = false; gPickChannel = false; PickClear(); SetRules(gOwnRules, L"propias"); }
 static const wchar_t kRulesTag[] = L"DNLPVP1;";
 static int FormatRules(const PvPRules& r, wchar_t* out, int max) {
-    return swprintf_s(out, max, L"%s%d;%d;%d;%d;%d;%d;%d;%d;%d;", kRulesTag, r.floors, r.floorHeight, r.turrets, r.noCollision, r.zones, r.always, r.window,
-        (int)(r.enemy * 100.f + 0.5f), r.airships);
+    return swprintf_s(out, max, L"%s%d;%d;%d;%d;%d;%d;%d;%d;%d;%d;", kRulesTag, r.floors, r.floorHeight, r.turrets, r.noCollision, r.zones, r.always, r.window,
+        (int)(r.enemy * 100.f + 0.5f), r.airships, (int)(r.garden * 100.f + 0.5f));
 }
 static bool ParseRules(const wchar_t* t, PvPRules& r) {
     const size_t n = wcslen(kRulesTag); if (wcsncmp(t, kRulesTag, n) != 0) return false;
-    int e = 0;
-    if (swscanf_s(t + n, L"%d;%d;%d;%d;%d;%d;%d;%d;%d;", &r.floors, &r.floorHeight, &r.turrets, &r.noCollision, &r.zones, &r.always, &r.window, &e, &r.airships) != 9) return false;
-    r.enemy = (float)e / 100.f; return CleanRules(r);
+    int e = 0, g = 0;   // g: solo desde la 1.27 (los cargadores anteriores leen las 9 primeras igual)
+    if (swscanf_s(t + n, L"%d;%d;%d;%d;%d;%d;%d;%d;%d;%d;", &r.floors, &r.floorHeight, &r.turrets, &r.noCollision, &r.zones, &r.always, &r.window, &e, &r.airships, &g) < 9) return false;
+    r.enemy = (float)e / 100.f; r.garden = (float)g / 100.f; return CleanRules(r);
 }
 typedef void (*ExecFn)(char* self, char* stack, void* result);
 static ExecFn gAckOrig = nullptr, gMsgOrig = nullptr; static volatile LONG gRuleSends = 0;
@@ -1680,7 +1687,7 @@ static void HookAckPossession(char* pc, char* stack, void* result) {   // en qui
     gAckOrig(pc, stack, result);
     __try {
         if (!gPvPActive || gServerRules || !pc || *(unsigned char*)(pc + A->roleOff) != 3) return;
-        wchar_t t[96]; FormatRules(gOwnRules, t, 96); gSendText(pc, t);
+        wchar_t t[128]; FormatRules(gOwnRules, t, 128); gSendText(pc, t);
         PickSendAll(pc);
         if (InterlockedIncrement(&gRuleSends) <= 20) Log(L"reglas enviadas a un jugador: %s", t);
     } __except (EXCEPTION_EXECUTE_HANDLER) { Log(L"reglas: error al enviarlas"); }
@@ -1851,6 +1858,9 @@ static const wchar_t* kCraftInv[4] = {
     L"/Game/Mods/DarkAndLight/PrimalEarth/CoreBlueprints/Inventories/DAL_PrimalInventoryBP_HighLevel_MortarAndPestle.Default__DAL_PrimalInventoryBP_HighLevel_MortarAndPestle_C" };
 static void* gCraftCls[4] = {}; static bool gCraftInit = false, gCraftHooked = false; static volatile float gCraftMul = 1.f;
 static float CraftSpeedAdjust(void* comp, float v) {
+    if (gGardenSpeed > 0.f && comp) {   // 1.27: en el equipo del jugador el mod no cambia CraftingItemSpeed y la barra salía casi llena y parada
+        __try { wchar_t nm[96]; if (ObjName(*(void**)((char*)comp + 0x10), nm, 96) && wcsncmp(nm, L"DAL_PrimalInventoryBP_CompostBin_Enchanted", 42) == 0) return gGardenSpeed; } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    }
     if (gCraftMul == 1.f || !comp) return v;
     __try { for (void* c : gCraftCls) if (c && IsA(comp, c)) return v * gCraftMul; } __except (EXCEPTION_EXECUTE_HANDLER) {}
     return v;
@@ -2834,7 +2844,10 @@ static void CountPooledTemplate(void* psc) {
 // en ese hueco se quedaba parada, tardaba de más o gastaba sin orden. Ahora la lleva también el cargador, en quien manda, en los cubos cuyo inventario
 // trae bCheckForAutoCraftBlueprints = False (mod v2.1): lee la receta y el tiempo del plano automático de cada cubo, espera ese tiempo
 // (dividido por CraftingItemSpeed, el FertilizerCraftingSpeed del mod) mientras estén los materiales, y entonces añade 1 abono y quita justo los
-// materiales. No depende de que haya jugadores cerca. Reparto: si hay un cubo del nivel siguiente al alcance, el abono sube (hasta 50 en él) y lo
+// materiales. No depende de que haya jugadores cerca.
+// 1.27 (informe del 22-dic): sin la fabricación del juego no hay barra. Ahora fabrica el juego (el cargador activa bCheckForAutoCraftBlueprints en cada
+// cubo) y el cargador solo cuenta el tiempo cuando el juego no lo hace: sin nada en la cola del plano, o con la cola vencida hace más de 15 s (el
+// inventario no late). Lo ya esperado se le descuenta al juego cuando toma el relevo (NextCraftCompletionTime). Reparto: si hay un cubo del nivel siguiente al alcance, el abono sube (hasta 50 en él) y lo
 // demás se queda; solo el último cubo de la cadena alimenta parcelas. Sin destino, el abono se queda en el cubo.
 static const wchar_t* const kGardenBin[4] = { L"DAL_CompostBin_EnchantedSmall_C", L"DAL_CompostBin_EnchantedMedium_C", L"DAL_CompostBin_Enchanted_C", L"DAL_CompostBin_Enchanted_Huge_C" };
 static const wchar_t* const kGardenDir[4] = { L"GSmallCompost/DAL_CompostBin_EnchantedSmall", L"GMediumCompost/DAL_CompostBin_EnchantedMedium", L"GLargeCompost/DAL_CompostBin_Enchanted", L"GHugeCompost/DAL_CompostBin_Enchanted_Huge" };
@@ -2843,7 +2856,7 @@ static const int kGardenPlotMax[4] = { 5, 3, 2, 1 };   // unidades de cada abono
 static const int kGardenFeed = 50;                      // unidades que se guardan en el cubo siguiente
 static const wchar_t* const kGardenAuto[4] = { L"GSmallCompost/DAL_PrimalItemConsumable_Fertilizer_Small_AutoCraft", L"GMediumCompost/DAL_PrimalItemConsumable_Fertilizer_Medium_Autocraft",
     L"GLargeCompost/DAL_PrimalItemConsumable_Fertilizer_Large_AutoCraft", L"GHugeCompost/DAL_PrimalItemConsumable_Fertilizer_Huge_AutoCraft" };
-static int gGReqs = -1, gGTime = -1, gGSpeed = -1, gGAutoB = -1; static unsigned char gGAutoM = 0;
+static int gGReqs = -1, gGTime = -1, gGSpeed = -1, gGAutoB = -1, gGQueue = -1, gGNext = -1; static unsigned char gGAutoM = 0;
 static const float kGardenRange = 10000.f;
 static int gGInv = -1, gGItems = -1; static char *gGPlot = nullptr, *gGVisual = nullptr, *gGQty = nullptr, *gGInc = nullptr, *gGMax = nullptr;
 static bool gGardenInit = false, gGardenOk = false; static volatile LONG gGardenLogs = 0;
@@ -2865,9 +2878,15 @@ static bool GardenInit() {
     gGInc = LoadObj(L"/Script/DNL.PrimalInventoryComponent:BPIncrementItemTemplateQuantity");
     gGMax = LoadObj(L"/Script/DNL.PrimalInventoryComponent:GetMaxInventoryItems");
     gGardenOk = gGInv > 0 && gGItems > 0 && gGPlot && gGQty && gGInc && gGMax && ParamAt(L"GetItemTemplateQuantity", L"ReturnValue", 20) &&
-        ParamAt(L"BPIncrementItemTemplateQuantity", L"ReturnValue", 20) && ParamAt(L"GetMaxInventoryItems", L"ReturnValue", 4);
+        ParamAt(L"BPIncrementItemTemplateQuantity", L"amount", 8) && ParamAt(L"BPIncrementItemTemplateQuantity", L"bReplicateToClient", 12) &&
+        ParamAt(L"BPIncrementItemTemplateQuantity", L"bIsBlueprint", 13) && ParamAt(L"BPIncrementItemTemplateQuantity", L"bRequireExactClassMatch", 14) &&
+        ParamAt(L"BPIncrementItemTemplateQuantity", L"UseSpecificItem", 24) && ParamAt(L"BPIncrementItemTemplateQuantity", L"bDontExceedMaxItems", 32) &&
+        ParamAt(L"BPIncrementItemTemplateQuantity", L"ReturnValue", 36) && ParamAt(L"GetMaxInventoryItems", L"ReturnValue", 4);
     char* rq = FindProp(L"PrimalItem", L"BaseCraftingResourceRequirements"); char* tm = FindProp(L"PrimalItem", L"BlueprintTimeToCraft");
     char* sp = FindProp(L"PrimalInventoryComponent", L"CraftingItemSpeed");
+    char* cq = FindProp(L"PrimalItem", L"CraftQueue"); char* nx = FindProp(L"PrimalItem", L"NextCraftCompletionTime");
+    if (cq && nx) { gGQueue = *(int*)(cq + gPropOffPos); gGNext = *(int*)(nx + gPropOffPos); }
+    Log(L"jardín: cola de fabricación del juego: CraftQueue +0x%X, NextCraftCompletionTime +0x%X", gGQueue, gGNext);
     if (rq && tm && sp && BoolBit(L"PrimalInventoryComponent", L"bCheckForAutoCraftBlueprints", gGAutoB, gGAutoM)) {
         gGReqs = *(int*)(rq + gPropOffPos); gGTime = *(int*)(tm + gPropOffPos); gGSpeed = *(int*)(sp + gPropOffPos); } else gGAutoB = -1;
     Log(L"jardín: fabricación del cargador %s (receta +0x%X, tiempo +0x%X, velocidad +0x%X, bit +0x%X/%02X)", gGAutoB > 0 ? L"disponible" : L"NO disponible", gGReqs, gGTime, gGSpeed, gGAutoB, gGAutoM);
@@ -2879,8 +2898,10 @@ static int GQty(char* inv, char* cls, bool exact = true) {
     static_assert(offsetof(decltype(p), ret) == 20, "parámetros"); CallFn(inv, gGQty, &p); return p.ret;
 }
 static void GInc(char* inv, char* cls, int n, bool exact = true) {
-    struct { char* cls; int n; bool rep, bp, exact, a, b, c; short pad; int ret; } p = { cls, n, true, false, exact, false, false, false, 0, 0 };
-    static_assert(offsetof(decltype(p), ret) == 20, "parámetros"); CallFn(inv, gGInc, &p);
+    // 1.27: en la 1.26 faltaban UseSpecificItem y bDontExceedMaxItems (firma real en los dos ejecutables): la comprobación fallaba y el jardín no arrancaba.
+    struct { char* cls; int n; bool rep, bp, exact, craft, use, ark; char* item; bool dontExceed; int ret; } p = { cls, n, true, false, exact, false, false, false, nullptr, false, 0 };
+    static_assert(offsetof(decltype(p), exact) == 14 && offsetof(decltype(p), item) == 24 && offsetof(decltype(p), dontExceed) == 32 && offsetof(decltype(p), ret) == 36, "parámetros");
+    CallFn(inv, gGInc, &p);
 }
 static bool GRoom(char* inv) { struct { bool x; char pad[3]; int ret; } p = {}; CallFn(inv, gGMax, &p); return ((RawArray*)(inv + gGItems))->Num < p.ret; }
 static int GMove(char* from, char* to, char* cls, int n) {   // devuelve lo que ha llegado de verdad
@@ -2923,17 +2944,17 @@ static void GardenFx(int tier, GNode& bin, float (*to)[3], int n) {   // las bol
     static_assert(offsetof(decltype(p), data) == 24, "parámetros"); CallFn(bin.actor, fn, &p);
 }
 struct GReq { float n; int pad; char* cls; bool exact; char pad2[7]; }; static_assert(sizeof(GReq) == 0x18, "requisito");
-struct GProg { char* actor; char* inv; double ms; ULONGLONG seen; };
+struct GProg { char* actor; char* inv; double ms; ULONGLONG seen; double next; ULONGLONG due; };
 static GProg gGProg[1024];
 static GProg* GardenProg(const GNode& b, ULONGLONG now) {
     unsigned h = (unsigned)(((uintptr_t)b.actor >> 4) * 2654435761u) & 1023; GProg* old = nullptr;
     for (int i = 0; i < 64; ++i) {
         GProg& p = gGProg[(h + i) & 1023];
-        if (p.actor == b.actor) { if (p.inv != b.inv || now - p.seen > 60000) p.ms = 0; p.inv = b.inv; return &p; }
+        if (p.actor == b.actor) { if (p.inv != b.inv || now - p.seen > 60000) { p.ms = 0; p.next = 0; } p.inv = b.inv; return &p; }
         if (!old && (!p.actor || now - p.seen > 60000)) old = &p;
         if (!p.actor) break;
     }
-    if (old) { old->actor = b.actor; old->inv = b.inv; old->ms = 0; }
+    if (old) { old->actor = b.actor; old->inv = b.inv; old->ms = 0; old->next = 0; }
     return old;
 }
 static int GardenHave(GNode& bin, GReq* r, int n) {   // cuántas veces alcanza
@@ -2941,15 +2962,31 @@ static int GardenHave(GNode& bin, GReq* r, int n) {   // cuántas veces alcanza
     for (int i = 0; i < n; ++i) { const int need = (int)(r[i].n + 0.5f); if (need <= 0 || !r[i].cls) continue; best = min(best, GQty(bin.inv, r[i].cls, r[i].exact) / need); }
     return best == 1 << 20 ? 0 : best;
 }
+// true = el juego está fabricando en este cubo y no hay que hacer nada
+static bool GardenNative(GNode& bin, char* planCls, GProg* p, double need, ULONGLONG now) {
+    if (gGQueue <= 0 || gGNext <= 0) return false;
+    RawArray* items = (RawArray*)(bin.inv + gGItems); char* plan = nullptr;
+    for (int i = 0; i < items->Num && i < 1000 && !plan; ++i) { char* it = ((char**)items->Data)[i]; if (it && *(char**)(it + 0x10) == planCls) plan = it; }
+    if (!plan) return false;
+    if (!(bin.inv[gGAutoB] & gGAutoM)) bin.inv[gGAutoB] |= gGAutoM;   // mod v2.1: venía apagada; el juego la mira en cuanto cambia algún objeto
+    if (!*(uint16_t*)(plan + gGQueue)) { p->next = 0; return false; }
+    double& next = *(double*)(plan + gGNext);
+    if (next != p->next) {   // acaba de empezar una unidad
+        const double done = p->ms < need ? p->ms : need; if (done > 0) next -= done / 1000.0;
+        p->next = next; p->due = now + (ULONGLONG)(need - done); p->ms = 0;
+    }
+    return now <= p->due + 15000;
+}
 static int GardenCraft(int t, GNode& bin, char* fert, ULONGLONG now, double dt) {
-    if (gGAutoB <= 0 || (bin.inv[gGAutoB] & gGAutoM)) return 0;   // mod anterior: fabrica el juego
+    if (gGAutoB <= 0) return 0;
     wchar_t path[260]; const wchar_t* nm = wcsrchr(kGardenAuto[t], L'/') + 1; swprintf_s(path, L"/Game/Mods/-441087602/%s.Default__%s_C", kGardenAuto[t], nm);
     char* cdo = gGLoad(path); if (!cdo) { static bool once = false; if (!once) { once = true; Log(L"jardín: falta %s", path); } return 0; }
     RawArray* rq = (RawArray*)(cdo + gGReqs); if (rq->Num <= 0 || rq->Num > 16 || !rq->Data) return 0;
     GReq* r = (GReq*)rq->Data; const double base = *(float*)(cdo + gGTime), sp = *(float*)(bin.inv + gGSpeed);
     const double need = max(base > 0 ? base : 60.0, 1.0) * 1000.0 / (sp > 0 && sp < 1e7 ? sp : 1.0);
     GProg* p = GardenProg(bin, now); if (!p) return 0;
-    p->seen = now; int have = GardenHave(bin, r, rq->Num);
+    p->seen = now; if (GardenNative(bin, *(char**)(cdo + 0x10), p, need, now)) return 0;
+    int have = GardenHave(bin, r, rq->Num);
     if (have <= 0) { p->ms = 0; return 0; }
     p->ms += dt; int made = 0;
     while (p->ms >= need && have > 0 && made < 200) {
@@ -3010,7 +3047,7 @@ static void GardenPass(char* any, RawArray* acts = nullptr, double dt = 0) {
         }
     }
     if ((made || up || plots) && InterlockedIncrement(&gGardenLogs) <= 60)
-        Log(L"jardín: %d fabricados, %d a otro cubo, %d a parcelas (cubos %d/%d/%d/%d, parcelas %d)", up, plots, gGBinN[0], gGBinN[1], gGBinN[2], gGBinN[3], gGPlotN);
+        Log(L"jardín: %d fabricados, %d a otro cubo, %d a parcelas (cubos %d/%d/%d/%d, parcelas %d)", made, up, plots, gGBinN[0], gGBinN[1], gGBinN[2], gGBinN[3], gGPlotN);
 }
 // 1.26: el reparto ya no depende del temporizador de los cubos (se para sin jugadores cerca). Cualquier evento de un actor de jugador (equipo >= 50000,
 // siempre en el nivel persistente) recuerda la lista de actores de ese mundo, y con cualquier evento se hace una pasada cada 3 s (piezas: cada 1 s).
