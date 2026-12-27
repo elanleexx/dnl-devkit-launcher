@@ -23,7 +23,7 @@ Interfaz en español e inglés, con progreso guardado tras cada paso, estimació
 
 ### Uso
 
-1. Descarga `DNLDevKitLauncher.exe` de la página de *Releases*.
+1. Descarga el ZIP (`DNLDevKitLauncher-<versión>.zip`) de la página de *Releases* y extráelo: dentro está `DNLDevKitLauncher.exe`, listo para ejecutar.
 2. Necesitas:
    - el DevKit: **Dark and Light Editor**, gratis en la tienda de Epic Games;
    - Dark and Light (versión final de Steam);
@@ -83,7 +83,7 @@ Spanish and English interface, progress saved after every step, time estimate, *
 
 ### Usage
 
-1. Download `DNLDevKitLauncher.exe` from the *Releases* page.
+1. Download the ZIP (`DNLDevKitLauncher-<version>.zip`) from the *Releases* page and extract it: `DNLDevKitLauncher.exe` is inside, ready to run.
 2. You need:
    - the DevKit: **Dark and Light Editor**, free on the Epic Games store;
    - Dark and Light (final Steam version);

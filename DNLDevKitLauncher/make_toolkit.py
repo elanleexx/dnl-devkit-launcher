@@ -25,6 +25,7 @@ def files():
     for f in ('recipe.json', 'devkit_update.py', 'validate_recipe.py'):
         yield os.path.join(HERE, f), 'DNLDevKitLauncher/' + f
     for f in sorted(os.listdir(os.path.join(HERE, 'lists'))):
+        if not f.endswith(('.tsv', '.txt')): continue            # restos de compilación
         yield os.path.join(HERE, 'lists', f), 'DNLDevKitLauncher/lists/' + f
     yield os.path.join(TOOLS, 'DNLModFixSetup', 'build', 'DNLModFixSetup.exe'), 'DNLModFixSetup.exe'
 

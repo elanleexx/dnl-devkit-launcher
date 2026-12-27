@@ -405,6 +405,17 @@
    "minutos": 45
   },
   {
+   "id": "D12",
+   "fase": "D Blueprints y mapas",
+   "titulo": "Enderezar las mallas (salían en espejo)",
+   "titulo_en": "Straighten the meshes (they were mirrored)",
+   "tipo": "python",
+   "script": "shard_mesh_fix.py {LISTS}\\mesh_fix.txt",
+   "confianza": "comprobado",
+   "nota": "Añadido en la 0.2.7 (27-dic-2026): las 671 mallas estáticas importadas estaban reflejadas en Y y con las caras hacia dentro; en el juego se veían al revés que en el editor. Corrige cada una con la malla del juego y guarda copia en {WORK}\\Staging\\mesh_fix_backup. Las 76 mallas con esqueleto siguen en espejo.",
+   "minutos": 5
+  },
+  {
    "id": "E1",
    "fase": "E Grafos",
    "titulo": "Clasificar Blueprints y copia de seguridad",
@@ -564,5 +575,5 @@
   }
  ],
  "notas_ejecutor": "Antes de importar cada lista, el ejecutor exporta los PNG que falten de sus trabajos tex (launcher_prep missing_png) y copia del juego los paquetes cocinados de sus trabajos launder (copy_cooked; restore_cooked si el paso tiene \"restaurar\" o la lista está en \"restaurar_listas\").",
- "minutos_total": 659
+ "minutos_total": 664
 }
